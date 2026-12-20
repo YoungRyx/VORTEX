@@ -299,7 +299,20 @@
         lastLv.push({ side, p: L.p, i }); last = i; break;
       }
     }
-    return out;
+    /* second trigger: a candle that takes out an old swing high/low with a long rejection wick and closes back inside (catches new tops/bottoms that have no level yet) */
+    try {
+      for (const w of sweeps(cs)) {
+        const i = w.i; if (i < from) continue; const c = cs[i], r = c.h - c.l, a = A[i];
+        if (!(a > 0) || r < a || i - w.from < 10) continue;
+        const bsl = w.side === 'BSL', wk = bsl ? c.h - Math.max(c.o, c.c) : Math.min(c.o, c.c) - c.l;
+        if (wk < 0.55 * r || (bsl ? c.c >= c.o : c.c <= c.o)) continue;
+        out.push({ i, t: c.t, side: bsl ? 'SELL' : 'BUY', price: c.c, level: w.p, ktf: 'sweep', touches: 1, score: 5, big: r >= 1.8 * a });
+      }
+    } catch (e) { /* keep level signals */ }
+    out.sort((x, y) => x.i - y.i || (x.ktf === 'sweep') - (y.ktf === 'sweep'));
+    const keep = []; let lk = -1e9;
+    for (const q of out) { if (q.i - lk >= gap) { keep.push(q); lk = q.i; } }
+    return keep;
   }
   function plan(o) {
     const C = o.candles || {}, price = +o.price, D1 = C['1D'], H1 = C['1H'], H4 = C['4H'];

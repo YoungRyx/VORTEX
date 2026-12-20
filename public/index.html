@@ -433,7 +433,7 @@ function genCandles(sym,tf,n=320){
  const k=ins.p/p;out.forEach(x=>{x.o*=k;x.h*=k;x.l*=k;x.c*=k});return out}
 const PENDING={},FAILS={};
 function getCandles(sym,tf){const k=sym+'|'+tf;if(CC[k])return CC[k];if(!LIVE)return CC[k]=genCandles(sym,tf);if(FAILS[k]&&Date.now()-FAILS[k]<30000)return null;loadCandles(sym,tf).catch(()=>{});return null}
-function loadCandles(sym,tf,limit=320){const k=sym+'|'+tf;if(CC[k])return Promise.resolve(CC[k]);if(PENDING[k])return PENDING[k];
+function loadCandles(sym,tf,limit=500){const k=sym+'|'+tf;if(CC[k])return Promise.resolve(CC[k]);if(PENDING[k])return PENDING[k];
  return PENDING[k]=fetch(`/api/candles?symbol=${encodeURIComponent(sym)}&tf=${encodeURIComponent(tf)}&limit=${limit}`,{cache:'no-store'}).then(async r=>{const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'HTTP '+r.status);if(!j.candles||j.candles.length<2)throw new Error('no candles');CC[k]=j.candles;delete PENDING[k];delete FAILS[k];return CC[k]}).catch(e=>{delete PENDING[k];FAILS[k]=Date.now();throw e})}
 function mergeCandles(k,fresh){const a=CC[k];if(!a||!a.length||!fresh.length)return;fresh.forEach(c=>{const l=a[a.length-1];if(c.t===l.t)Object.assign(l,c);else if(c.t>l.t){a.push({...c});a.shift()}else{const x=a.findIndex(y=>y.t===c.t);if(x>=0)Object.assign(a[x],c)}})}
 class MarketDataProvider{candles(){throw new Error('not implemented')}quote(){throw new Error('not implemented')}}
@@ -595,9 +595,9 @@ class SChart{
  clearTransient(){this.pend=null;this.cd=null;this.meas=null;this.drag=null}
  clearDraws(){DRAWS[this.o.sym]=[];this.clearTransient();this.redraw()}
  destroy(){clearTimeout(this._lt);this.ro&&this.ro.disconnect();const i=ACTIVE.indexOf(this);if(i>=0)ACTIVE.splice(i,1);this.host.innerHTML=''}
- clampV(){this.vs=clamp(this.vs,-this.vn*.9,this.cs.length-this.vn*.1)}
+ clampV(){const n=this.cs.length;this.vn=Math.min(this.vn,Math.max(4,n));this.vs=clamp(this.vs,0,Math.max(0,n-this.vn*.1))}
  zoom(f,ax){const s=this.sc;if(!s||!this.cs)return;const pw=s.W-s.padL-s.padR,a=ax==null?pw/2:ax-s.padL,idx=this.vs+a/pw*this.vn,nv=clamp(this.vn*f,4,this.maxVn());this.vs=idx-a/pw*nv;this.vn=nv;this.clampV();this.redraw()}
- maxVn(){return Math.max(this.cs.length*3,300)}
+ maxVn(){return Math.max(4,this.cs.length)}
  zone(x,y){const s=this.sc;if(!s||this.o.mini)return'chart';if(x>s.W-s.padR&&y<=s.H-s.padB)return'price';if(y>s.H-s.padB)return'time';return'chart'}
  zoomPrice(f,ay){const s=this.sc;if(!s)return;const r=s.mx-s.mn,a=clamp(ay,s.padT,s.padT+s.priceH),pa=s.mx-(a-s.padT)/s.priceH*r;this.pr={mn:pa-(pa-s.mn)*f,mx:pa+(s.mx-pa)*f};this.redraw()}
  /* interaction */
@@ -714,10 +714,11 @@ class SChart{
    if(LIVE){const lm0=(this.isg||[]).slice(-1)[0],lm1=MARKS.find(m=>m.sym===sym),lm=lm1||(lm0?{side:lm0.side,at:lm0.t+tfm(this.o.tf)*60000}:null),ag=lm?Math.max(1,Math.round((Date.now()-lm.at)/60000)):0,txt=lm?'LAST SIGNAL · '+lm.side+' · '+(ag<60?ag+'m':ag<1440?Math.round(ag/60)+'h':Math.round(ag/1440)+'d')+' ago':'WATCHING 1M · NO SIGNAL YET';g.font='500 9.5px "JetBrains Mono",ui-monospace,monospace';g.textAlign='right';g.textBaseline='middle';g.fillStyle='rgba(180,180,180,.8)';g.fillText(txt,R-8,padT+14)}
    g.font='11px Inter,system-ui'}}
   /* long / short arrows. Each bar is judged only with what was known when it closed (Engine.signals), so arrows never move or appear later. */
-  if(!mini&&window.Engine&&Engine.signals&&len>40){const sk=sym+'|'+this.o.tf+'|'+len+'|'+cs[len-1].t;if(this.isk!==sk){this.isk=sk;this.isg=[];try{const sets=[['1H',60],['4H',240],['1D',1440]].map(([tf,m])=>({tf,ms:m*60000,cs:getCandles(sym,tf)})).filter(x=>x.cs&&x.cs.length>60);if(sets.length){const off=Math.max(0,len-400),sl=cs.slice(off);this.isg=Engine.signals(sl,sets,{}).map(x=>Object.assign(x,{i:x.i+off}))}}catch(e){this.isg=[]}}
+  if(!mini&&window.Engine&&Engine.signals&&len>40){const sk=sym+'|'+this.o.tf+'|'+len+'|'+cs[len-1].t;if(this.isk!==sk){this.isk=sk;this.isg=[];try{const sets=[['1H',60],['4H',240],['1D',1440]].map(([tf,m])=>({tf,ms:m*60000,cs:getCandles(sym,tf)})).filter(x=>x.cs&&x.cs.length>60);if(sets.length){const off=Math.max(0,len-400),sl=cs.slice(off,len-1);this.isg=Engine.signals(sl,sets,{}).map(x=>Object.assign(x,{i:x.i+off}))}}catch(e){this.isg=[]}}
    const stp=tfm(this.o.tf)*60000,all=(this.isg||[]).slice();(MARKS||[]).forEach(m=>{if(m.sym!==sym||m.t<cs[0].t)return;if(all.some(q=>q.side===m.side&&Math.abs(q.t-m.t)<4*stp))return;const ix=Math.floor(this.tIdx(m.t));all.push({i:ix,t:m.t,side:m.side,price:m.price,big:m.big,live:m.at})});
    const now=Date.now();all.forEach(m=>{const ix=m.i;if(ix<i0-1||ix>i1+1||ix>=len||ix<0||m.t<cs[0].t)return;const c=cs[ix],buy=m.side==='BUY',x=X(ix),col=buy?'#35d07f':'#ff4d5e',sz=Math.max(6,Math.min(10,bw*.9)),yb=buy?Y(Math.min(c.l,m.price))+sz*1.9:Y(Math.max(c.h,m.price))-sz*1.9;
-    g.save();g.shadowColor=col;g.shadowBlur=10;g.fillStyle=col;g.beginPath();if(buy){g.moveTo(x,yb-sz*1.1);g.lineTo(x-sz,yb+sz*.8);g.lineTo(x+sz,yb+sz*.8)}else{g.moveTo(x,yb+sz*1.1);g.lineTo(x-sz,yb-sz*.8);g.lineTo(x+sz,yb-sz*.8)}g.closePath();g.fill();g.restore();
+    let dead=false;for(let j=ix+1;j<len;j++){if(buy?cs[j].c<c.l:cs[j].c>c.h){dead=true;break}}
+    g.save();if(dead){g.strokeStyle='rgba(170,170,170,.55)';g.lineWidth=1.2;g.beginPath()}else{g.shadowColor=col;g.shadowBlur=10;g.fillStyle=col;g.beginPath()}if(buy){g.moveTo(x,yb-sz*1.1);g.lineTo(x-sz,yb+sz*.8);g.lineTo(x+sz,yb+sz*.8)}else{g.moveTo(x,yb+sz*1.1);g.lineTo(x-sz,yb-sz*.8);g.lineTo(x+sz,yb-sz*.8)}g.closePath();if(dead)g.stroke();else g.fill();g.restore();if(dead)return;
     const fresh=ix>=len-2||(m.live&&now-m.live<600000);if(fresh){const ph=(now%1600)/1600;g.strokeStyle=col;g.globalAlpha=.55*(1-ph);g.lineWidth=1.4;g.beginPath();g.arc(x,yb,sz*(1.2+ph*2.2),0,7);g.stroke();g.globalAlpha=1;g.lineWidth=1}
     if(m.big){g.fillStyle=col;g.font='700 9px "JetBrains Mono",ui-monospace,monospace';g.textAlign='center';g.textBaseline=buy?'top':'bottom';g.fillText('BIG',x,buy?yb+sz*1.4:yb-sz*1.4);g.font='11px Inter,system-ui'}})}
   /* trade lines */
