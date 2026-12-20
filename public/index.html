@@ -676,7 +676,7 @@ class SChart{
     const yE=line(C.at,col,[],1.4,1);
     if(yE!=null)items.push({y:yE,n:(((C.P.rz||[]).find(z=>(z.side==='sell')===sell&&Math.abs(z.p-C.at)<=Math.max(.6*C.P.atr,1e-9)*1.2)||{}).big?'BIG REVERSAL':'REVERSAL'),p:C.at,c:col,b:1});}
    const k=len+'|'+cs[len-1].t;if(this.swk!==k){this.swk=k;try{this.swv=Engine.sweeps(cs.slice(-260)).map(s=>Object.assign(s,{i:s.i+Math.max(0,len-260),from:s.from+Math.max(0,len-260)}))}catch(e){this.swv=[]}}
-   (this.swv||[]).slice(-3).forEach(s=>{if(s.i<this.vs||s.i>this.vs+vn)return;const bsl=s.side==='BSL',x=X(s.i),yw=Y(s.wick);if(yw<padT||yw>padT+priceH)return;const ay=bsl?yw-8:yw+8;g.fillStyle='#f5c542';g.beginPath();if(bsl){g.moveTo(x,ay+4);g.lineTo(x-4,ay-3);g.lineTo(x+4,ay-3)}else{g.moveTo(x,ay-4);g.lineTo(x-4,ay+3);g.lineTo(x+4,ay+3)}g.closePath();g.fill()});
+   (this.swv||[]).forEach(s=>{if(s.i<this.vs||s.i>this.vs+vn||s.i>=len-1)return;const bsl=s.side==='BSL',x=X(s.i),yw=Y(s.wick);if(yw<padT||yw>padT+priceH)return;const col=bsl?'#ff4d5e':'#35d07f',dy=bsl?-1:1,ay=yw+dy*7,sz=bw>5?6:4.5;g.fillStyle=col;g.shadowColor=col;g.shadowBlur=6;g.beginPath();g.moveTo(x,ay-dy*sz*1.1);g.lineTo(x-sz,ay+dy*sz*.7);g.lineTo(x+sz,ay+dy*sz*.7);g.closePath();g.fill();g.shadowBlur=0});
    items.sort((a,b)=>a.y-b.y);const ay=items.map(i=>i.y);for(let i=1;i<ay.length;i++)if(ay[i]-ay[i-1]<13)ay[i]=ay[i-1]+13;
    g.textBaseline='middle';items.forEach((it,i)=>{g.font=(it.b?'700':'600')+' 9.5px Inter,system-ui';g.textAlign='right';g.lineWidth=3;g.strokeStyle='rgba(0,0,0,.9)';const lb=it.n+' '+nf(it.p,dec);g.strokeText(lb,R-6,ay[i]-7);g.fillStyle=it.c;g.fillText(lb,R-6,ay[i]-7);g.lineWidth=1});
    /* inflection arrow: points the way price is expected to leave the level */
