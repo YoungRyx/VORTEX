@@ -238,27 +238,11 @@ body{background:#000}body::before{background:linear-gradient(var(--grid) 1px,tra
 @media(max-width:560px){.yx-steps{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:reduce){.yx-hero h1 span,.yx-tape>div,.yx-scroll,.yx-k i{animation:none}.yx-rv{opacity:1;transform:none;transition:none}}
 
-/* ---- v3: portal look — extended display type, mono labels, square buttons, pure black ---- */
-:root,:root[data-theme="dark"]{--bg:#050505;--bg2:#0a0a0a;--card:#0b0b0b;--card2:#111;--line:rgba(255,255,255,.12);--line2:rgba(255,255,255,.26);--tx:#f2f2f2;--tx2:#b4b4b4;--tx3:#8a8a8a;--grid:rgba(255,255,255,.035);--fd:'Archivo','Inter',system-ui,sans-serif;--fm:'JetBrains Mono',ui-monospace,Menlo,monospace}
-h1,h2,.vh h1,.vh-sec h2,.h1s,.h2s,.phero h1{font-family:var(--fd)!important;font-stretch:125%;font-weight:800!important;letter-spacing:-.035em!important;line-height:.94!important}
-.vh h1{font-size:clamp(52px,9.4vw,150px)!important}.vh-sec h2{font-size:clamp(38px,6.4vw,92px)!important;margin-bottom:46px}
-.vh h1 .g,.vh-sec h2 .g{background:none!important;-webkit-text-fill-color:currentColor!important;color:#6a6a6a;animation:none!important}
-.nl a{font:500 12px var(--fm)!important;text-transform:uppercase;letter-spacing:.1em;border-radius:0!important;background:none!important;color:var(--tx3);padding:8px 12px}.nl a:hover,.nl a.on{color:var(--tx)}.nl a.on{box-shadow:inset 0 -1px 0 var(--tx)}
-.btn,.vh-b{font:500 12px var(--fm)!important;text-transform:uppercase;letter-spacing:.1em;border-radius:0!important;height:44px;padding:0 20px;position:relative;overflow:hidden;background:linear-gradient(#f2f2f2,#f2f2f2) no-repeat 0 100%/100% 0!important;border:1px solid var(--line2)!important;color:var(--tx)!important;transition:background-size .35s cubic-bezier(.2,.8,.2,1),color .3s,border-color .3s,transform .3s!important}
-.btn:hover,.vh-b:hover{background-size:100% 100%!important;color:#000!important;border-color:#f2f2f2!important}
-.btn.pri,.vh-b.w{background:#f2f2f2!important;color:#000!important;border-color:#f2f2f2!important}.btn.pri:hover,.vh-b.w:hover{background:#000!important;color:#f2f2f2!important;box-shadow:none!important;transform:none!important}
-.btn.sm{height:34px;padding:0 12px}.btn.lg{height:52px;padding:0 26px}.btn::after,.vh-b::after{display:none!important}
-.vh-b::before{content:"";width:0;transition:width .3s}
-.vh-b::after{display:inline-block!important;content:"→";position:static;width:auto;height:auto;background:none;transform:none;margin-left:10px;transition:transform .3s}.vh-b:hover::after{transform:translateX(4px)}
-.vh-eye{font:500 11px var(--fm)!important;letter-spacing:.16em!important}
-.card,.vh-card,.vh-key div,.vx-board{border-radius:0!important}
-.tk{margin-top:64px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);overflow:hidden;white-space:nowrap;font:500 12px var(--fm);color:var(--tx2)}.tk-in{display:inline-flex;animation:tkm 48s linear infinite}.tk:hover .tk-in{animation-play-state:paused}.tk-g{display:inline-flex;gap:46px;padding:12px 23px;align-items:center}.tk-g b{color:var(--tx);font-weight:700;margin-left:8px}.tk-g em{font-style:normal;color:var(--tx3)}@keyframes tkm{to{transform:translateX(-50%)}}
-.vh{text-align:left!important;padding:64px 0 40px!important}
-.vh-in{display:grid!important;grid-template-columns:minmax(0,1.2fr) minmax(0,.8fr);column-gap:48px;align-items:end}
-.vh-in>.vh-eye{grid-column:1/-1;margin-bottom:28px!important}.vh-in>h1{grid-column:1;grid-row:2/4}.vh-in>.vh-sub{grid-column:2;grid-row:2;align-self:end;margin:0!important;max-width:460px;font-size:17px!important;color:var(--tx2)}.vh-in>.vh-cta{grid-column:2;grid-row:3;justify-content:flex-start!important;margin-top:26px!important}.vh-in>.vh-card{grid-column:1/-1;margin:72px 0 0!important;max-width:none!important}
-.vh-sec{text-align:left!important}.vh-sec .vh-eye{margin-bottom:18px}
-.vh-bg{left:auto!important;right:-8%;transform:none!important;top:60px!important}
-@media(max-width:860px){.vh-in{grid-template-columns:1fr}.vh-in>h1,.vh-in>.vh-sub,.vh-in>.vh-cta{grid-column:1;grid-row:auto}.vh-in>.vh-sub{margin-top:26px!important}.tk{margin-top:56px}}
+/* ---- v3: extended display font on headings only (old design kept) ---- */
+:root{--fd:'Archivo','Inter',system-ui,sans-serif}
+h1,h2,.vh h1,.vh-sec h2,.h1s,.h2s,.phero h1{font-family:var(--fd)!important;font-stretch:125%;font-weight:800!important;letter-spacing:-.035em!important;line-height:.98!important}
+.vh h1{font-size:clamp(40px,6.6vw,92px)!important}.vh-sec h2{font-size:clamp(32px,4.8vw,64px)!important}
+.vh h1 .g,.vh-sec h2 .g{background:none!important;-webkit-text-fill-color:currentColor!important;color:#6d6d70;animation:none!important}
 /* scroll motion */
 .sw .sw-w{display:inline-block;overflow:hidden;vertical-align:top;padding-bottom:.1em;margin-bottom:-.1em}.sw .sw-w i{display:inline-block;font-style:normal;transform:translateY(108%);transition:transform .95s cubic-bezier(.2,.8,.2,1);transition-delay:calc(var(--i)*55ms)}.sw.in .sw-w i{transform:none}
 .wipe{clip-path:inset(0 0 100% 0);opacity:1!important;transform:none!important;transition:clip-path 1.1s cubic-bezier(.2,.8,.2,1)!important;transition-delay:var(--d,0s)!important}.wipe.in{clip-path:inset(0 0 0 0)}
@@ -892,7 +876,7 @@ function orbit(){return`<svg class="orbit" viewBox="0 0 800 800" aria-hidden="tr
 const PROD=[['01','Market Structure','layers','Analyze trend direction, support, resistance, liquidity and price structure.','#/platform'],['02','Technical Intelligence','cpu','Combine multiple technical signals inside one workspace.','#/indicators'],['03','Risk Tools','shield','Position sizing, risk/reward calculations, stop-loss planning and exposure monitoring.','#/platform?focus=risk'],['04','Trading Journal','notebook','Record trades, screenshots, reasoning, results and lessons.','#/dashboard/journal']];
 function mountMini(root=document){$$('[data-mchart]',root).forEach(h=>{const full=!!h.dataset.full;new SChart(h,{sym:h.dataset.mchart,tf:'1H',mini:!full,interactive:full,ind:full?{levels:true}:{levels:false}})})}
 P.home=()=>({title:'VORTEX — where the stops are, where price reacts',desc:'VORTEX maps liquidity and reversal levels on XAUUSD, NAS100 and BTCUSD, and tells you which side to be on and the exact level to wait for.',
-html:`<div class="tk" aria-hidden="true"><div class="tk-in">${[0,1].map(()=>`<div class="tk-g">${['XAUUSD','NAS100','BTCUSD'].filter(x=>AV().includes(x)).map(x=>`<span>${x}<b class="num" data-p="${x}"></b></span>`).join('')}<em>VORTEX · YOUNGRYX PORTAL</em><em>LIQUIDITY · REVERSALS · DAILY OUTLOOK</em></div>`).join('')}</div></div><section class="vh"><svg class="vh-bg" viewBox="0 0 400 400" fill="none" stroke="#fff" aria-hidden="true"><g stroke-width=".6"><path d="M200 20a180 180 0 1 1-180 180"/><path d="M200 60a140 140 0 1 1-140 140"/><path d="M200 100a100 100 0 1 1-100 100"/><path d="M200 140a60 60 0 1 1-60 60"/><path d="M200 180a20 20 0 1 1-20 20"/></g></svg>
+html:`<section class="vh"><svg class="vh-bg" viewBox="0 0 400 400" fill="none" stroke="#fff" aria-hidden="true"><g stroke-width=".6"><path d="M200 20a180 180 0 1 1-180 180"/><path d="M200 60a140 140 0 1 1-140 140"/><path d="M200 100a100 100 0 1 1-100 100"/><path d="M200 140a60 60 0 1 1-60 60"/><path d="M200 180a20 20 0 1 1-20 20"/></g></svg>
  <div class="wrap vh-in"><p class="vh-eye">Liquidity · Reversals · Daily outlook</p>
  <h1>Where the stops are.<br><span class="g">Where price reacts.</span></h1>
  <p class="vh-sub">XAUUSD, NAS100 and BTCUSD. A clear side and the exact level to wait for. Sniper entries, no clutter.</p>
