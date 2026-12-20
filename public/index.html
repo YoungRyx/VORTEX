@@ -583,7 +583,7 @@ class SChart{
   const bb=this.ind.boll?boll(cl):null;let mn=1/0,mx=-1/0;
   for(let i=i0;i<=i1;i++){mn=Math.min(mn,cs[i].l);mx=Math.max(mx,cs[i].h);if(bb&&bb.up[i]!=null){mx=Math.max(mx,bb.up[i]);mn=Math.min(mn,bb.lo[i])}}
   if(!isFinite(mn)){return}
-  if(this.ind.plan&&!mini&&!this.pr){try{const C0=callFor(sym);if(C0&&C0.side!=='WAIT')[C0.aim,C0.bad].forEach(v=>{if(v>0&&v<mx*1.15&&v>mn*.85){mx=Math.max(mx,v);mn=Math.min(mn,v)}})}catch(e){}}
+  if(this.ind.plan&&!mini&&!this.pr){try{const C0=callFor(sym);if(C0&&C0.side!=='WAIT')[C0.at].forEach(v=>{if(v>0&&v<mx*1.15&&v>mn*.85){mx=Math.max(mx,v);mn=Math.min(mn,v)}})}catch(e){}}
   const tr=this.trade;if(tr&&tr.entry){[tr.entry,tr.sl,tr.tp].forEach(v=>{if(v>0&&v<mx*1.15&&v>mn*.85){mx=Math.max(mx,v);mn=Math.min(mn,v)}})}
   if(!mini)SIGS.forEach(s=>{if(s.sym===sym&&s.status==='open')[s.entry,s.sl,s.tp].forEach(v=>{if(v>0&&v<mx*1.15&&v>mn*.85){mx=Math.max(mx,v);mn=Math.min(mn,v)}})});
   const pad=(mx-mn)*.08||mx*.001;mn-=pad;mx+=pad*(mini?1:1.6);if(this.pr){mn=this.pr.mn;mx=this.pr.mx;const mid=(mn+mx)/2,minR=Math.abs(mid)*1e-6||1e-9;if(mx-mn<minR){mn=mid-minR/2;mx=mid+minR/2}}
@@ -639,8 +639,8 @@ class SChart{
    const lvl=C&&C.side!=='WAIT'?C.at:null;
    [zs,zb].forEach(z=>{if(!z||lvl!=null)return;const col=z.side==='sell'?'#ff4d5e':'#35d07f',y=line(z.p,col,[],1,.55);if(y!=null)items.push({y,n:(z.side==='sell'?'SELL ':'BUY ')+z.tf,p:z.p,c:col})});
    if(C&&C.side!=='WAIT'){const sell=C.side==='SELL',col=sell?'#ff4d5e':'#35d07f',rr=Math.abs(C.aim-C.at)/Math.max(1e-9,Math.abs(C.bad-C.at));
-    const yE=line(C.at,col,[],1.4,1),yS=line(C.bad,'#8a8a8a',[4,4],1,.8),yT=line(C.aim,'#ffffff',[4,4],1,.7);
-    if(yE!=null)items.push({y:yE,n:(((C.P.rz||[]).find(z=>(z.side==='sell')===sell&&Math.abs(z.p-C.at)<=Math.max(.6*C.P.atr,1e-9)*1.2)||{}).big?'BIG REVERSAL':'REVERSAL'),p:C.at,c:col,b:1});if(yS!=null)items.push({y:yS,n:'SL',p:C.bad,c:'#aaaaaa'});if(yT!=null)items.push({y:yT,n:'TP '+rr.toFixed(1)+'R · '+(C.aim>C.at?'+':'-')+nf(Math.abs(C.aim-C.at),dec),p:C.aim,c:'#ffffff'})}
+    const yE=line(C.at,col,[],1.4,1);
+    if(yE!=null)items.push({y:yE,n:(((C.P.rz||[]).find(z=>(z.side==='sell')===sell&&Math.abs(z.p-C.at)<=Math.max(.6*C.P.atr,1e-9)*1.2)||{}).big?'BIG REVERSAL':'REVERSAL'),p:C.at,c:col,b:1});}
    const k=len+'|'+cs[len-1].t;if(this.swk!==k){this.swk=k;try{this.swv=Engine.sweeps(cs.slice(-260)).map(s=>Object.assign(s,{i:s.i+Math.max(0,len-260),from:s.from+Math.max(0,len-260)}))}catch(e){this.swv=[]}}
    (this.swv||[]).slice(-3).forEach(s=>{if(s.i<this.vs||s.i>this.vs+vn)return;const bsl=s.side==='BSL',x=X(s.i),yw=Y(s.wick);if(yw<padT||yw>padT+priceH)return;const ay=bsl?yw-8:yw+8;g.fillStyle='#f5c542';g.beginPath();if(bsl){g.moveTo(x,ay+4);g.lineTo(x-4,ay-3);g.lineTo(x+4,ay-3)}else{g.moveTo(x,ay-4);g.lineTo(x-4,ay+3);g.lineTo(x+4,ay+3)}g.closePath();g.fill()});
    items.sort((a,b)=>a.y-b.y);const ay=items.map(i=>i.y);for(let i=1;i<ay.length;i++)if(ay[i]-ay[i-1]<13)ay[i]=ay[i-1]+13;
@@ -771,7 +771,7 @@ class Terminal{
   const rows=[['Storyline ('+this.tf+')',trendPill(a.trend)],['Fresh resistance',lv(a.res)],['Fresh support',lv(a.sup)],['Volatility',volPill(a.vol)],['Session',`<span class="tv">${a.sess}</span>`]];
   try{const R=dolFor(s);if(R&&R.target){const T=R.target;rows.push(['Liquidity target',`<span class="num">${T.up?'▲':'▼'} ${T.name} ${pf(s,T.p)}</span>`])}}catch(e){}
   try{const C=callFor(s);if(C){const f=v=>`<span class="num">${pf(s,v)}</span>`;rows.push(['Call',`<b class="cl-${C.side.toLowerCase()}">${C.side}</b>`]);
-   if(C.side!=='WAIT'){rows.push([C.side+(C.live?' now':' area'),C.live?f(C.at):f(C.lo)+' – '+f(C.hi)],['Wrong if '+(C.side==='SELL'?'above':'below'),f(C.bad)],['Aiming at',f(C.aim)+' <small class="mut">'+esc(C.aimName)+'</small>'])}else if(C.zone)rows.push(['Next zone',f(C.zone.p)+' <small class="mut">'+(C.zone.side==='sell'?'sell':'buy')+' · '+C.zone.tf+'</small>']);
+   if(C.side!=='WAIT'){rows.push([C.side+(C.live?' now':' area'),C.live?f(C.at):f(C.lo)+' – '+f(C.hi)])}else if(C.zone)rows.push(['Next zone',f(C.zone.p)+' <small class="mut">'+(C.zone.side==='sell'?'sell':'buy')+' · '+C.zone.tf+'</small>']);
    const P=C.P,up=P.pools.find(q=>q.up),dn=P.pools.find(q=>!q.up);if(up)rows.push(['Liquidity above',f(up.p)+' <small class="mut">'+up.type+'</small>']);if(dn)rows.push(['Liquidity below',f(dn.p)+' <small class="mut">'+dn.type+'</small>']);try{const cc=getCandles(s,this.tf),sw=cc&&cc.length>30?Engine.sweeps(cc.slice(-260)).pop():null;if(sw){const ago=Math.max(0,Math.round((cc[cc.length-1].t-sw.t)/60000/tfm(this.tf)));rows.push(['Last stop hunt',(sw.side==='BSL'?'Highs':'Lows')+' taken at '+f(sw.p)+' <small class="mut">'+ago+' candle'+(ago===1?'':'s')+' ago</small>'])}}catch(e){}}}catch(e){}
   let html=`<div class="ph"><b>Market read</b>${demoTag()}</div><div class="ti-h"><b>${s}</b><span class="num" data-p="${s}"></span></div><dl class="kv">${rows.map(([k,v])=>`<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl><p class="fine">${LIVE?'Calculated from '+esc(provLabel())+' candles.':'Waiting for the live feed.'} Not a prediction or advice.</p>`;
   if(this.full){html+=`<div class="ph mt"><b>Storyline by timeframe</b></div><dl class="kv">${signalMatrix(s).map(r=>`<div><dt>${r.tf}</dt><dd>${trendPill(r.dir>0?'Bullish':r.dir<0?'Bearish':'Neutral')}</dd></div>`).join('')}</dl>`}
@@ -841,14 +841,14 @@ P.home=()=>({title:'VORTEX — where the stops are, where price reacts',desc:'VO
 html:`<section class="vh"><svg class="vh-bg" viewBox="0 0 400 400" fill="none" stroke="#fff" aria-hidden="true"><g stroke-width=".6"><path d="M200 20a180 180 0 1 1-180 180"/><path d="M200 60a140 140 0 1 1-140 140"/><path d="M200 100a100 100 0 1 1-100 100"/><path d="M200 140a60 60 0 1 1-60 60"/><path d="M200 180a20 20 0 1 1-20 20"/></g></svg>
  <div class="wrap vh-in"><p class="vh-eye">Liquidity · Reversals · Daily outlook</p>
  <h1>Where the stops are.<br><span class="g">Where price reacts.</span></h1>
- <p class="vh-sub">XAUUSD, NAS100 and BTCUSD. A clear side, the area to watch, and the price that proves it wrong.</p>
+ <p class="vh-sub">XAUUSD, NAS100 and BTCUSD. A clear side and the exact level to wait for. Sniper entries, no clutter.</p>
  <div class="vh-cta"><a class="vh-b w" href="#/dashboard/chart">Open the chart</a><a class="vh-b" href="#/record">See the record</a></div>
  <div class="vh-card" id="vx-call"></div></div></section>
 <section class="vh-sec"><div class="wrap"><p class="vh-eye">Live</p><h2>The chart,<br><span class="g">as price sees it.</span></h2>
  <div class="vh-chart" id="vx-chart">${terminal('t-home',{clean:true})}</div>
  <div class="vh-key"><div><i></i><b>Liquidity</b>Dotted yellow. Old highs and lows where stop-losses are clustered. Price is often pulled to them before it reverses.</div><div><i class="r"></i><b>Reaction zones</b>A fresh 4H or daily level sitting on liquidity. Big ones start reversals.</div><div><i class="w"></i><b>The call</b>Area, the level that proves it wrong, and the pool it is aiming at.</div></div></div></section>
 <section class="vh-sec"><div class="wrap"><p class="vh-eye">Every market</p><h2>Three markets.<br><span class="g">One read each.</span></h2>
- <table class="vx-board"><thead><tr><th>Market</th><th>Price</th><th>Call</th><th>Area</th><th>Wrong if</th><th>Aiming at</th></tr></thead><tbody id="vx-board"></tbody></table></div></section>
+ <table class="vx-board"><thead><tr><th>Market</th><th>Price</th><th>Call</th><th>Reversal level</th></tr></thead><tbody id="vx-board"></tbody></table></div></section>
 <section class="vh-sec"><div class="wrap"><p class="vh-eye">Record</p><h2>The record,<br><span class="g">as it was posted.</span></h2><div class="vh-rec" id="vx-rec"><p class="mut">Loading…</p></div>
  <p class="fine">${dataNote()} Analysis only. Zones and targets are areas where orders are likely to sit, not predictions. VORTEX does not place trades or give financial advice.</p></div></section>`,
 mount(){mountTerminals($('#t-home'));const SYMS=['XAUUSD','NAS100','BTCUSD'].filter(x=>AV().includes(x));let cur=SYMS[0];
@@ -857,17 +857,17 @@ mount(){mountTerminals($('#t-home'));const SYMS=['XAUUSD','NAS100','BTCUSD'].fil
   let body;if(!C)body='<p class="mut">Loading candles…</p>';
   else if(C.side==='WAIT')body=`<div class="vh-v cl-wait">WAIT</div><p class="vh-s">${C.zone?'Next '+(C.zone.side==='sell'?'sell':'buy')+' zone at '+f(C.zone.p)+' · '+C.zone.tf:'No clean zone yet'}</p><p class="vh-n">${esc(C.why[0])}</p>`;
   else{const lo=Math.min(C.bad,C.aim),hi=Math.max(C.bad,C.aim),pos=Math.max(0,Math.min(100,(px-lo)/(hi-lo||1)*100)),sell=C.side==='SELL';
-   body=`<div class="vh-v cl-${C.side.toLowerCase()}">${C.side}</div><p class="vh-s">${C.live?'now · '+f(C.at):'area · '+f(C.lo)+' – '+f(C.hi)}</p>
-   <div class="vh-grid"><div><small>Price</small><b class="num" data-p="${cur}"></b></div><div><small>Wrong if ${sell?'above':'below'}</small><b class="num">${f(C.bad)}</b></div><div><small>Aiming at ${esc(C.aimName)}</small><b class="num">${f(C.aim)}</b></div></div>
-   <div class="vh-bar ${sell?'rev':''}"><i style="width:${(sell?100-pos:pos).toFixed(1)}%"></i></div><div class="vh-bl"><span>${sell?'aim':'wrong'}</span><span>${sell?'wrong':'aim'}</span></div><p class="vh-n">${esc((C.why||[])[0]||'')}.</p>`}
+   body=`<div class="vh-v cl-${C.side.toLowerCase()}">${C.side}</div><p class="vh-s">${C.live?'now · '+f(C.at):'wait for '+f(C.at)}</p>
+   <div class="vh-grid"><div><small>Price</small><b class="num" data-p="${cur}"></b></div><div><small>Reversal level</small><b class="num">${f(C.at)}</b></div></div>
+   <p class="vh-n">${esc((C.why||[])[0]||'')}.</p>`}
   call.innerHTML=`<div class="vh-ct"><span class="vh-eye l"><i></i>Live · ${cur}</span>${tabs}</div>${body}`;
-  $('#vx-board').innerHTML=SYMS.map(x=>{const c=callFor(x),f=v=>pf(x,v),w=c&&c.side!=='WAIT';return`<tr data-sym="${x}"><td class="sy">${x}</td><td class="num" data-p="${x}"></td><td class="vd cl-${c?c.side.toLowerCase():'wait'}">${c?c.side:'…'}</td><td class="num">${w?(c.live?f(c.at):f(c.lo)+' – '+f(c.hi)):'<span class="mut">—</span>'}</td><td class="num">${w?f(c.bad):'<span class="mut">—</span>'}</td><td class="num">${w?f(c.aim):'<span class="mut">—</span>'}</td></tr>`}).join('');
+  $('#vx-board').innerHTML=SYMS.map(x=>{const c=callFor(x),f=v=>pf(x,v),w=c&&c.side!=='WAIT';return`<tr data-sym="${x}"><td class="sy">${x}</td><td class="num" data-p="${x}"></td><td class="vd cl-${c?c.side.toLowerCase():'wait'}">${c?c.side:'…'}</td><td class="num">${w?f(c.at):'<span class="mut">—</span>'}</td></tr>`}).join('');
   paintQuotes()};
  const pick=e=>{const r=e.target.closest('[data-sym]');if(r){cur=r.dataset.sym;paint();const T=TERMS.get($('#t-home'));if(T&&T.setSym)T.setSym(cur)}};
  $('#vx-board').addEventListener('click',pick);$('#vx-call').addEventListener('click',pick);
  paint();clearInterval(window.__vxt);window.__vxt=setInterval(paint,4000);setTimeout(paint,2000);
  fetch('/api/signals?limit=5000',{cache:'no-store'}).then(r=>r.json()).then(j=>{const l=j.signals||[],b=$('#vx-rec');if(!b)return;
-  if(!l.length){b.innerHTML='<div class="vh-card"><span class="vh-eye l"><i></i>Live · Record</span><div class="vh-v" style="font-size:44px;margin-top:14px">Starts now.</div><p class="vh-n">Every call is logged automatically with its area, stop and target, then scored by fixed rules. Nothing is back-filled, edited or deleted.</p><a class="vh-b w" style="margin-top:18px" href="#/record">How it is scored</a></div>';return}
+  if(!l.length){b.innerHTML='<div class="vh-card"><span class="vh-eye l"><i></i>Live · Record</span><div class="vh-v" style="font-size:44px;margin-top:14px">Starts now.</div><p class="vh-n">Every call is logged automatically with its level and time, then scored by fixed rules. Nothing is back-filled, edited or deleted.</p><a class="vh-b w" style="margin-top:18px" href="#/record">How it is scored</a></div>';return}
   const st=sigStats(l);b.innerHTML=recordInner(l)}).catch(()=>{})}});
 function yxMount(){
  const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}}),{threshold:.12});$$('.yx-rv').forEach(e=>io.observe(e));
@@ -1059,7 +1059,7 @@ function greet(){const h=new Date().getHours();return h<12?'Good morning.':h<18?
 const FOCUS=['XAUUSD','NAS100','BTCUSD'];
 function planCard(sym){const ins=BY[sym],C=callFor(sym);if(!C)return`<section class="card"><div class="ch"><b>${sym}</b><span class="mut">${ins.n}</span></div><p class="mut">Loading candles…</p></section>`;
  const f=v=>`<span class="num">${pf(sym,v)}</span>`,P=C.P,up=P.pools.find(q=>q.up),dn=P.pools.find(q=>!q.up);
- const head=C.side==='WAIT'?`<div class="cl cl-wait"><b>WAIT</b><small>${C.zone?'Next zone '+pf(sym,C.zone.p)+' ('+(C.zone.side==='sell'?'sell':'buy')+', '+C.zone.tf+')':'No clean zone yet'}</small></div>`:`<div class="cl cl-${C.side.toLowerCase()}"><b>${C.side}</b><small>${C.live?'now':'area'} ${C.live?pf(sym,C.at):pf(sym,C.lo)+' – '+pf(sym,C.hi)}</small></div><dl class="kv"><div><dt>Wrong if ${C.side==='SELL'?'above':'below'}</dt><dd>${f(C.bad)}</dd></div><div><dt>Aiming at</dt><dd>${f(C.aim)} <small class="mut">${esc(C.aimName)}</small></dd></div></dl>`;
+ const head=C.side==='WAIT'?`<div class="cl cl-wait"><b>WAIT</b><small>${C.zone?'Next zone '+pf(sym,C.zone.p)+' ('+(C.zone.side==='sell'?'sell':'buy')+', '+C.zone.tf+')':'No clean zone yet'}</small></div>`:`<div class="cl cl-${C.side.toLowerCase()}"><b>${C.side}</b><small>${C.live?'now':'wait for'} ${pf(sym,C.at)}</small></div><dl class="kv"><div><dt>Reversal level</dt><dd>${f(C.at)}</dd></div></dl>`;
  return`<section class="card"><div class="ch"><b>${sym}</b><span class="num big" data-p="${sym}"></span><em class="num" data-c="${sym}"></em></div>${head}
  <dl class="kv">${up?`<div><dt>Liquidity above</dt><dd>${f(up.p)} <small class="mut">${up.type}</small></dd></div>`:''}${dn?`<div><dt>Liquidity below</dt><dd>${f(dn.p)} <small class="mut">${dn.type}</small></dd></div>`:''}</dl>
  <a class="btn ghost sm" href="#/dashboard/chart" data-act="tochart" data-v="${sym}">Open on chart</a></section>`}
