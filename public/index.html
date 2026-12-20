@@ -640,7 +640,7 @@ class SChart{
    [zs,zb].forEach(z=>{if(!z||lvl!=null)return;const col=z.side==='sell'?'#ff4d5e':'#35d07f',y=line(z.p,col,[],1,.55);if(y!=null)items.push({y,n:(z.side==='sell'?'SELL ':'BUY ')+z.tf,p:z.p,c:col})});
    if(C&&C.side!=='WAIT'){const sell=C.side==='SELL',col=sell?'#ff4d5e':'#35d07f',rr=Math.abs(C.aim-C.at)/Math.max(1e-9,Math.abs(C.bad-C.at));
     const yE=line(C.at,col,[],1.4,1),yS=line(C.bad,'#8a8a8a',[4,4],1,.8),yT=line(C.aim,'#ffffff',[4,4],1,.7);
-    if(yE!=null)items.push({y:yE,n:'REVERSAL',p:C.at,c:col,b:1});if(yS!=null)items.push({y:yS,n:'SL',p:C.bad,c:'#aaaaaa'});if(yT!=null)items.push({y:yT,n:'TP '+rr.toFixed(1)+'R',p:C.aim,c:'#ffffff'})}
+    if(yE!=null)items.push({y:yE,n:(((C.P.rz||[]).find(z=>(z.side==='sell')===sell&&Math.abs(z.p-C.at)<=Math.max(.6*C.P.atr,1e-9)*1.2)||{}).big?'BIG REVERSAL':'REVERSAL'),p:C.at,c:col,b:1});if(yS!=null)items.push({y:yS,n:'SL',p:C.bad,c:'#aaaaaa'});if(yT!=null)items.push({y:yT,n:'TP '+rr.toFixed(1)+'R · '+(C.aim>C.at?'+':'-')+nf(Math.abs(C.aim-C.at),dec),p:C.aim,c:'#ffffff'})}
    const k=len+'|'+cs[len-1].t;if(this.swk!==k){this.swk=k;try{this.swv=Engine.sweeps(cs.slice(-260)).map(s=>Object.assign(s,{i:s.i+Math.max(0,len-260),from:s.from+Math.max(0,len-260)}))}catch(e){this.swv=[]}}
    (this.swv||[]).slice(-3).forEach(s=>{if(s.i<this.vs||s.i>this.vs+vn)return;const bsl=s.side==='BSL',x=X(s.i),yw=Y(s.wick);if(yw<padT||yw>padT+priceH)return;const ay=bsl?yw-8:yw+8;g.fillStyle='#f5c542';g.beginPath();if(bsl){g.moveTo(x,ay+4);g.lineTo(x-4,ay-3);g.lineTo(x+4,ay-3)}else{g.moveTo(x,ay-4);g.lineTo(x-4,ay+3);g.lineTo(x+4,ay+3)}g.closePath();g.fill()});
    items.sort((a,b)=>a.y-b.y);const ay=items.map(i=>i.y);for(let i=1;i<ay.length;i++)if(ay[i]-ay[i-1]<13)ay[i]=ay[i-1]+13;
