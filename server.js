@@ -361,26 +361,17 @@ async function scanMarks() {
       const fresh = m1.slice(0, -1).filter(c => c.t > lastSeen[sym] && Date.now() - c.t < 4 * 60000);
       lastSeen[sym] = lastClosed.t;
       if (!fresh.length) continue;
-      const h1 = await series(sym, '1H'), h4 = await series(sym, '4H'), d1 = await series(sym, '1D');
-      const A = cs => { const a = Engine.atr(cs.slice(0, -1), 14); return Array.isArray(a) ? a[a.length - 1] : a; };
-      const a1 = A(h1), a1m = (() => { let t = 0; for (const c of m1.slice(-16, -1)) t += c.h - c.l; return t / 15; })();
-      if (!(a1 > 0) || !(a1m > 0)) continue;
-      const lv = [['1H', h1], ['4H', h4], ['1D', d1]].flatMap(([tf, cs]) => { const a = A(cs); return a > 0 ? Engine.keyLevels(cs.slice(0, -1).slice(-300), a, tf) : []; }).filter(L => L.score >= 4);
-      for (const c of fresh) {
-        const r = c.h - c.l; if (!(r >= 0.5 * a1m)) continue;
-        for (const L of lv) {
-          const buy = L.type === 'V', tol = 0.12 * a1;
-          const touched = buy ? c.l <= L.p + tol && c.l >= L.p - 1.2 * a1 : c.h >= L.p - tol && c.h <= L.p + 1.2 * a1;
-          const back = buy ? c.c > L.p && c.c > c.o : c.c < L.p && c.c < c.o;
-          const wick = buy ? Math.min(c.o, c.c) - c.l : c.h - Math.max(c.o, c.c);
-          if (!touched || !back || wick < 0.4 * r) continue;
-          const side = buy ? 'BUY' : 'SELL';
-          if (marks.some(m => m.sym === sym && (Date.now() - m.at < MARK_GAP || (m.side === side && Math.abs(m.level - L.p) < 0.3 * a1 && Date.now() - m.at < 4 * 3600e3)))) continue;
-          const m = { id: 'M' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4), sym, side, price: c.c, t: c.t, at: Date.now(), tf: '1m', level: L.p, ktf: L.tf, touches: L.touches, score: L.score, big: L.score >= 8 || L.tf !== '1H' };
-          marks.unshift(m); saveMarks();
-          tgSendLogged(markText(m)).catch(() => {});
-          console.log('MARK', side, sym, c.c, 'level', L.p, L.tf);
-        }
+      const sets = []; for (const [tf, ms] of [['1H', 3600e3], ['4H', 14400e3], ['1D', 86400e3]]) sets.push({ tf, ms, cs: await series(sym, tf) });
+      const closed = m1.slice(0, -1).slice(-240);
+      const sg = Engine.signals(closed, sets.map(x => ({ tf: x.tf, ms: x.ms, cs: x.cs.slice(0, -1) })), { gap: Math.round(MARK_GAP / 60000), relevel: 60 });
+      for (const q of sg) {
+        if (!fresh.some(c => c.t === q.t)) continue;
+        const side = q.side;
+        if (marks.some(m => m.sym === sym && (Date.now() - m.at < MARK_GAP || (m.side === side && Math.abs(m.level - q.level) < 0.0005 * q.level && Date.now() - m.at < 4 * 3600e3)))) continue;
+        const m = { id: 'M' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4), sym, side, price: q.price, t: q.t, at: Date.now(), tf: '1m', level: q.level, ktf: q.ktf, touches: q.touches, score: q.score, big: q.big };
+        marks.unshift(m); saveMarks();
+        tgSendLogged(markText(m)).catch(() => {});
+        console.log('MARK', side, sym, q.price, 'level', q.level, q.ktf);
       }
     } catch (e) { console.error('mark scan', sym, scrub(e.message || String(e))); }
   }

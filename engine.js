@@ -266,6 +266,41 @@
     }
     return out;
   }
+  /* signals(): the long/short arrows. Evaluated bar by bar with ONLY what was known when that bar closed, so a signal never changes, moves or appears later.
+     cs = chart candles (oldest first); sets = [{tf, ms, cs}] higher-timeframe candles used for key levels. A bar signals when it wicks through a key level and closes back on the right side. */
+  function signals(cs, sets, o) {
+    o = o || {}; const n = cs.length, out = [];
+    if (n < 30 || !sets || !sets.length) return out;
+    let step = 0; { const d = []; for (let i = Math.max(1, n - 30); i < n; i++) d.push(cs[i].t - cs[i - 1].t); d.sort((a, b) => a - b); step = d[d.length >> 1] || 3600000; }
+    const A = atr(cs, 14), S = sets.map(x => ({ tf: x.tf, cs: x.cs, ms: x.ms, at: atr(x.cs, 14), e: 0 }));
+    const minScore = o.minScore || 4, gap = o.gap || 6, from = Math.max(20, o.from || 20);
+    let key = '', lv = [], aRef = 0, last = -99; const lastLv = [];
+    for (let i = 0; i < n; i++) {
+      const close = cs[i].t + step; let k = '';
+      for (const x of S) { while (x.e < x.cs.length && x.cs[x.e].t + x.ms <= close) x.e++; k += x.e + '|'; }
+      if (i < from) continue;
+      if (k !== key) {
+        key = k; aRef = 0;
+        lv = S.flatMap(x => { if (x.e < 40) return []; const a = x.at[x.e - 1]; if (!(a > 0)) return []; if (!aRef) aRef = a; return keyLevels(x.cs.slice(Math.max(0, x.e - 300), x.e), a, x.tf); }).filter(L => L.score >= minScore);
+      }
+      const a = A[i]; if (!(a > 0) || !lv.length) continue;
+      const c = cs[i], r = c.h - c.l; if (!(r >= 0.5 * a)) continue;
+      if (i - last < gap) continue;
+      const tol = Math.max(0.15 * a, 0.03 * (aRef || a)), deep = Math.max(1.5 * a, 0.25 * (aRef || a));
+      for (const L of lv) {
+        const buy = L.type === 'V';
+        const touched = buy ? c.l <= L.p + tol && c.l >= L.p - deep : c.h >= L.p - tol && c.h <= L.p + deep;
+        const back = buy ? c.c > L.p && c.c > c.o : c.c < L.p && c.c < c.o;
+        const wick = buy ? Math.min(c.o, c.c) - c.l : c.h - Math.max(c.o, c.c);
+        if (!touched || !back || wick < 0.4 * r) continue;
+        const side = buy ? 'BUY' : 'SELL';
+        if (lastLv.some(q => q.side === side && Math.abs(q.p - L.p) < 0.3 * (aRef || a) && i - q.i < (o.relevel || 40))) continue;
+        out.push({ i, t: c.t, side, price: c.c, level: L.p, ktf: L.tf, touches: L.touches, score: L.score, big: L.score >= 8 || L.tf !== '1H' });
+        lastLv.push({ side, p: L.p, i }); last = i; break;
+      }
+    }
+    return out;
+  }
   function plan(o) {
     const C = o.candles || {}, price = +o.price, D1 = C['1D'], H1 = C['1H'], H4 = C['4H'];
     if (!(price > 0) || !D1 || D1.length < 8 || !H1 || H1.length < 120 || !H4 || H4.length < 60) return { ready: false };
@@ -361,5 +396,5 @@
     }
     return out.sort((a, b) => a.i - b.i);
   }
-  return { evaluate, dol, plan, reversals, sweeps, keyLevels, DOL_TF, atr, msLevels, storyline, MIN_SCORE, MODES, STYLES };
+  return { evaluate, dol, plan, reversals, sweeps, keyLevels, signals, DOL_TF, atr, msLevels, storyline, MIN_SCORE, MODES, STYLES };
 });
