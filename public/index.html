@@ -513,10 +513,30 @@ const PLANC={};
 function planFor(sym){if(!LIVE||!window.Engine||!Engine.plan||!Q[sym])return null;const tfs=Engine.DOL_TF.day,cs={};for(const tf of new Set(tfs.concat(['15m','1H','4H','1D']))){const c=getCandles(sym,tf);if(c&&c.length>60)cs[tf]=c}if(!cs['1H']||!cs['4H']||!cs['1D'])return null;
  const b=cs['1H'],pr=Q[sym].price,k=b[b.length-1].t+'|'+Object.keys(cs).length+'|'+Math.round(pr/(Math.abs(pr)*.0004)),e=PLANC[sym];if(e&&e.k===k&&Date.now()-e.at<4000)return e.r;let r=null;try{r=Engine.plan({candles:cs,price:Q[sym].price,now:Date.now(),sym})}catch(x){}PLANC[sym]={k,r,at:Date.now()};return r}
 /* The call: a plain SELL / BUY / WAIT with the area, the level that proves it wrong, and where it is aiming. Analysis only, no orders. */
-function callFor(sym){const P=planFor(sym);if(!P||!P.ready)return null;const px=Q[sym].price,T=P.trade;
+function callRaw(sym){const P=planFor(sym);if(!P||!P.ready)return null;const px=Q[sym].price,T=P.trade;
  if(T&&T.state!=='none'&&T.entry>0){const sell=T.dir==='Short',ok=T.state==='active'||(sell?T.entry>px:T.entry<px);
   if(ok)return{side:sell?'SELL':'BUY',live:T.state==='active',lo:T.state==='active'?px:Math.min(T.lo,T.hi),hi:T.state==='active'?px:Math.max(T.lo,T.hi),at:T.entry,bad:T.sl,aim:T.tp,aimName:T.tpName||'',why:T.why||[],P}}
  const z=P.rz.find(x=>x.side==='sell'?x.p>px:x.p<px);return{side:'WAIT',at:z?z.p:null,zone:z||null,why:['No clean level to act on right now. Let price come to a zone.'],P}}
+/* swing turns: confirmed reversals (a swing of at least ~3 ATR). The newest turn is not confirmed until price leaves it. */
+function zigzag(cs){const n=cs.length;if(n<40||!window.Engine)return[];const A=Engine.atr(cs.slice(-Math.min(n,500))),at=A[A.length-1]||0;if(!at)return[];const th=at*2.3,out=[];let lo=0,hi=0,dir=0,ext=0;
+ for(let i=1;i<n;i++){
+  if(dir===0){if(cs[i].l<cs[lo].l)lo=i;if(cs[i].h>cs[hi].h)hi=i;if(cs[i].h-cs[lo].l>=th&&lo<i){out.push({i:lo,t:'L'});dir=1;ext=i}else if(cs[hi].h-cs[i].l>=th&&hi<i){out.push({i:hi,t:'H'});dir=-1;ext=i}}
+  else if(dir===1){if(cs[i].h>cs[ext].h)ext=i;else if(cs[ext].h-cs[i].l>=th){out.push({i:ext,t:'H'});dir=-1;ext=i}}
+  else{if(cs[i].l<cs[ext].l)ext=i;else if(cs[i].h-cs[ext].l>=th){out.push({i:ext,t:'L'});dir=1;ext=i}}}
+ return out}
+/* A call is locked once it is posted: it stays the same until price invalidates it or it has played out, so the signal does not change every refresh. */
+const CALLLOCK=(()=>{try{return JSON.parse(localStorage.getItem('vortex:calls')||'{}')}catch(e){return{}}})(),CALLSEEN={};
+const saveLocks=()=>{try{localStorage.setItem('vortex:calls',JSON.stringify(CALLLOCK))}catch(e){}};
+function callFor(sym){const raw=callRaw(sym);if(!raw)return null;const px=Q[sym].price,a=raw.P.atr||px*.001;let L=CALLLOCK[sym];
+ if(L){const sell=L.side==='SELL',age=Date.now()-L.t>864e5,gone=sell?px>L.at+1.2*a:px<L.at-1.2*a,touch=sell?px>=L.at-.15*a:px<=L.at+.15*a;
+  if(touch&&!L.hit){L.hit=1;saveLocks();try{notify(sym+' '+L.side+' level reached',pf(sym,L.at)+' is being tested now.')}catch(e){}}
+  const done=L.hit&&(sell?px<L.at-1.5*a:px>L.at+1.5*a);
+  if(age||gone||done){delete CALLLOCK[sym];L=null;saveLocks()}}
+ if(!L&&raw.side!=='WAIT'){L=CALLLOCK[sym]={side:raw.side,at:raw.at,bad:raw.bad,aim:raw.aim,aimName:raw.aimName,why:raw.why,t:Date.now(),hit:0};saveLocks();
+  if(CALLSEEN[sym])try{notify('New call: '+sym+' '+L.side,'Wait for '+pf(sym,L.at)+'.')}catch(e){}}
+ CALLSEEN[sym]=1;
+ if(!L)return raw;
+ return{side:L.side,live:Math.abs(px-L.at)<=.25*a,lo:L.at,hi:L.at,at:L.at,bad:L.bad,aim:L.aim,aimName:L.aimName||'',why:L.why||[],P:raw.P}}
 /* ---- trading style + persistent signals shown on the chart ---- */
 const STYLE_LABEL={scalp:'Scalp',day:'Day',swing:'Swing'};
 let STYLE=(()=>{try{const v=store.get('style','day');return STYLE_LABEL[v]?v:'day'}catch(e){return'day'}})();
@@ -650,6 +670,10 @@ class SChart{
    if(R.target){const T=R.target,y=Math.round(Y(T.p))+.5,col=T.up?'#e01fe0':'#ff2d6f',hh=.4*R.atr;g.fillStyle=col+'26';g.fillRect(padL,Y(T.p+hh),W-padR-padL,Y(T.p-hh)-Y(T.p+hh));g.strokeStyle=col;g.lineWidth=2;g.beginPath();g.moveTo(padL,y);g.lineTo(W-padR,y);g.stroke();g.lineWidth=1;
     const t1='Target: '+T.name+'  '+nf(T.p,dec),t2='PoT '+T.pot.toFixed(1)+'%  ·  conviction '+T.conv;g.font='700 11px Inter,system-ui';const w=Math.max(g.measureText(t1).width,g.measureText(t2).width)+16,bx=W-padR-w-8,by=y+(T.up?4:-40);g.fillStyle='rgba(20,20,24,.92)';g.fillRect(bx,by,w,36);g.strokeStyle=col;g.strokeRect(bx+.5,by+.5,w-1,35);g.fillStyle=col;g.textAlign='left';g.textBaseline='top';g.fillText(t1,bx+8,by+5);g.font='11px Inter,system-ui';g.fillStyle='#c8d6e5';g.fillText(t2,bx+8,by+20)}
    g.font='11px Inter,system-ui'}}
+  if(this.ind.plan&&!mini){const kz=len+'|'+cs[len-1].t+'|'+this.tf;if(this.zzk!==kz){this.zzk=kz;try{this.zz=zigzag(cs)}catch(e){this.zz=[]}}
+   (this.zz||[]).forEach(z=>{if(z.i<this.vs-1||z.i>this.vs+vn)return;const hi=z.t==='H',x=X(z.i),y=Y(hi?cs[z.i].h:cs[z.i].l);if(y<padT+4||y>padT+priceH-4)return;const col=hi?'#ff4d5e':'#35d07f';let off=hi?-24:24;if(y+off<padT+10||y+off>padT+priceH-10)off=-off;
+    /* arrow sits outside the wick and points the way price left */
+    const ty=y+off,tipY=hi?ty+10:ty-10;g.strokeStyle='rgba(0,0,0,.85)';g.lineWidth=4;g.beginPath();g.moveTo(x,ty);g.lineTo(x,tipY-(hi?4:-4));g.stroke();g.strokeStyle=col;g.lineWidth=1.6;g.beginPath();g.moveTo(x,ty);g.lineTo(x,tipY-(hi?4:-4));g.stroke();g.fillStyle=col;g.beginPath();g.moveTo(x,tipY);g.lineTo(x-7,tipY+(hi?-10:10));g.lineTo(x+7,tipY+(hi?-10:10));g.closePath();g.fill();g.lineWidth=1})}
   /* Plan overlay (minimal): liquidity lines, ONE entry level per call, SL, TP, and an inflection arrow at the reversal level. */
   if(this.ind.plan&&!mini){const PL=planFor(sym);if(PL&&PL.ready){const C=callFor(sym),R=W-padR,items=[],px=Q[sym].price;
    const line=(p,col,dash,w,al)=>{const y=Math.round(Y(p))+.5;if(y<padT-2||y>padT+priceH+2)return null;g.globalAlpha=al;g.strokeStyle=col;g.lineWidth=w;g.setLineDash(dash);g.beginPath();g.moveTo(padL,y);g.lineTo(R,y);g.stroke();g.setLineDash([]);g.lineWidth=1;g.globalAlpha=1;return y};
@@ -992,7 +1016,9 @@ function seedState(userId){
  return{uid:userId,start:50000,prefs:{risk:1,tf:'1H',chartType:'candles',wl:'w1',notifyInApp:true,notifyEmail:true,notifyProduct:false,twofa:false,tz:'UTC'},
   watchlists:[{id:'w1',name:'Main',items:AV().slice()}],activeWl:'w1',journal:[],setTab:'Profile',chartSym:null,pendingInd:null,alerts:[],notifs:[]}}
 function loadState(u){S=store.get('state:'+u.id,null)||seedState(u.id);(S.watchlists||[]).forEach(w=>w.items=(w.items||[]).filter(x=>AV().includes(x)));S.alerts=(S.alerts||[]).filter(a=>AV().includes(a.sym));if(S.journal)S.journal=S.journal.filter(t=>!(t.demo&&!AV().includes(t.symbol)));S.uid=u.id;saveS()}
-function notify(title,body){if(!S)return;S.notifs.unshift({id:uid(),t:Date.now(),title,body,read:false});S.notifs=S.notifs.slice(0,40);saveS();toast(title,'info');paintBell()}
+function notify(title,body){if(!S)return;S.notifs.unshift({id:uid(),t:Date.now(),title,body,read:false});S.notifs=S.notifs.slice(0,40);saveS();toast(title,'info');paintBell();
+ const pr=S.prefs||{};try{if(pr.notifySound!==false){const A=window.AudioContext||window.webkitAudioContext;if(A){const c=new A(),o=c.createOscillator(),g=c.createGain();o.type='sine';o.frequency.setValueAtTime(880,c.currentTime);o.frequency.setValueAtTime(1320,c.currentTime+.12);g.gain.setValueAtTime(.0001,c.currentTime);g.gain.exponentialRampToValueAtTime(.18,c.currentTime+.02);g.gain.exponentialRampToValueAtTime(.0001,c.currentTime+.4);o.connect(g);g.connect(c.destination);o.start();o.stop(c.currentTime+.42)}}}catch(e){}
+ try{if(pr.notifyDesktop&&window.Notification&&Notification.permission==='granted')new Notification(title,{body})}catch(e){}}
 function paintBell(){const n=S?S.notifs.filter(x=>!x.read).length:0;$$('[data-bell]').forEach(e=>{e.textContent=n;e.hidden=!n});const l=$('#notif-list');if(l)l.innerHTML=notifHTML()}
 const notifHTML=()=>S.notifs.length?S.notifs.slice(0,8).map(n=>`<div class="ni${n.read?'':' un'}"><b>${esc(n.title)}</b><span>${esc(n.body)}</span><small>${dfmt(n.t,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}</small></div>`).join(''):'<div class="ni"><span>No notifications yet.</span></div>';
 /* ---- alerts engine ---- */
@@ -1164,7 +1190,7 @@ function renderSettings(){const r=$('#set-root');if(!r)return;const u=me(),t=S.s
  else if(t==='Security')h=`<form class="card form" data-form="pw" novalidate><div class="ch"><b>Change password</b></div>${field('cur','Current password',{type:'password',ac:'current-password'})}${field('password','New password',{type:'password',ac:'new-password'})}${field('confirm','Confirm new password',{type:'password',ac:'new-password'})}<div class="err" data-err="form" role="alert"></div><button class="btn pri" type="submit">Update password</button></form>
  
  <div class="card mt2"><div class="ch"><b>Active sessions</b><button class="btn ghost sm" data-act="logoutall">Log out all sessions</button></div><div class="ar"><span><b>This browser</b><small class="mut">Current session · ${navigator.platform||'Unknown device'}</small></span>${pill('current','up')}</div><div class="ar"><span><b>Mobile app</b><small class="mut">Sample session (simulated)</small></span><span class="mut">2 days ago</span></div></div>`;
- else if(t==='Notifications')h=`<div class="card">${tgl('notifyInApp','In-app notifications',p.notifyInApp,'Alerts and account events in the bell menu.')}${tgl('notifyEmail','Email notifications',p.notifyEmail,'Requires an email provider (not connected in demo).')}${tgl('notifyProduct','Product updates',p.notifyProduct,'Occasional news about new tools.')}</div>`;
+ else if(t==='Notifications')h=`<div class="card">${tgl('notifyInApp','In-app notifications',p.notifyInApp,'Alerts and account events in the bell menu.')}${tgl('notifySound','Sound on new calls',p.notifySound!==false,'A short chime when a new call appears or a level is reached.')}${tgl('notifyDesktop','Desktop notifications',p.notifyDesktop,'Pop-ups even when this tab is in the background. Your browser will ask for permission.')}${tgl('notifyProduct','Product updates',p.notifyProduct,'Occasional news about new tools.')}</div>`;
  else if(t==='Appearance')h=`<div class="card"><div class="ch"><b>Theme</b></div><div class="g3">${[['dark','Dark','moon'],['light','Light','sun'],['system','System','settings']].map(([k,l,i])=>`<button class="card mini2 theme ${th===k?'cur':''}" data-act="theme" data-v="${k}" aria-pressed="${th===k}">${ic(i,22)}<b>${l}</b></button>`).join('')}</div></div>`;
  else if(t==='Preferences')h=`<form class="card form" data-form="prefs" novalidate><div class="ch"><b>Preferences</b></div><div class="g2">${field('risk','Default risk %',{type:'number',val:p.risk,extra:'step="0.1" min="0.1" max="100"'})}${field('start','Demo account start balance (USD)',{type:'number',val:S.start,extra:'step="100" min="100"'})}</div><div class="g3">${selectF('tf','Default timeframe',TFS.map(x=>x[0]),p.tf)}${selectF('chartType','Default chart type',CTYPES,p.chartType)}${selectF('wl','Default watchlist',S.watchlists.map(w=>[w.id,w.name]),p.wl)}</div><div class="err" data-err="form" role="alert"></div><button class="btn pri" type="submit">Save preferences</button></form>`;
  else if(t==='Data')h=`<div class="card"><div class="ch"><b>Your data</b></div><p class="mut">Your watchlists, alerts and settings are stored in this browser.</p><div class="row"><button class="btn ghost" data-act="export">${ic('download',16)}Export JSON</button><button class="btn ghost" data-act="resetstate">Reset workspace</button></div></div>`;
@@ -1305,7 +1331,7 @@ FORMS.art=f=>{clearErrs(f);const t=f.elements.title.value.trim(),b=f.elements.bo
  const c=store.get('articlesX',[]);c.push({slug:t.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')+'-'+uid().slice(0,3),title:t,cat:f.elements.cat.value,date:new Date().toISOString().slice(0,10),ex:f.elements.ex.value.trim(),body:b});store.set('articlesX',c);audit('article_created',t);closeModal();toast('Article published.','ok');render()};
 CH.tsel=el=>termOf(el).setSym(el.value);CH.rcsym=()=>{};
 CH.altype=el=>{AL.type=el.value;renderAlerts()};CH.alsym=el=>{const v=$('#f-value');if(v)v.value=+Q[el.value].price.toFixed(BY[el.value].dec)};
-CH.pref=el=>{S.prefs[el.dataset.k]=el.checked;saveS();if(el.dataset.k==='twofa'){renderSettings();toast(el.checked?'Two-factor UI enabled (preview).':'Two-factor UI disabled.','info')}};
+CH.pref=el=>{S.prefs[el.dataset.k]=el.checked;saveS();if(el.dataset.k==='notifyDesktop'&&el.checked){if(!window.Notification){toast('This browser does not support notifications.','err');el.checked=false;S.prefs.notifyDesktop=false;saveS()}else Notification.requestPermission().then(r=>{if(r!=='granted'){S.prefs.notifyDesktop=false;el.checked=false;saveS();toast('Notifications are blocked in your browser settings.','err')}else toast('Desktop notifications on.','ok')})}if(el.dataset.k==='twofa'){renderSettings();toast(el.checked?'Two-factor UI enabled (preview).':'Two-factor UI disabled.','info')}};
 CH.adplan=el=>{const us=users(),u=us.find(x=>x.id===el.dataset.v);u.plan=el.value;store.set('users',us);audit('plan_override',u.email+' → '+el.value);toast('Plan updated.','ok');render()};
 CH.adstat=el=>{const us=users(),u=us.find(x=>x.id===el.dataset.v);u.sub=el.value;store.set('users',us);audit('subscription_status',u.email+' → '+el.value);toast('Status updated.','ok');render()};
 CH.adindon=el=>{const fl=store.get('indflags',{});fl[el.dataset.v]={...(fl[el.dataset.v]||{}),on:el.checked};store.set('indflags',fl);audit('indicator_toggle',el.dataset.v+' '+(el.checked?'enabled':'disabled'))};
