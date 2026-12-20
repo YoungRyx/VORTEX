@@ -711,6 +711,7 @@ class SChart{
     [zs,zb].forEach(z=>{if(!z||lvl!=null)return;const y=ay2(z.p);if(y>padT+20&&y<padT+priceH-20)arr(ax-(z.side==='sell'?0:0),y,z.side==='sell',z.side==='sell'?'#ff4d5e':'#35d07f')})}
    /* verdict pill (small) */
    if(C){const col=C.side==='SELL'?'#ff4d5e':C.side==='BUY'?'#35d07f':'#555',bx=padL+10,by=padT+26;g.font='700 10px Inter,system-ui';const bw2=g.measureText(C.side).width+14;g.fillStyle=col;g.beginPath();if(g.roundRect)g.roundRect(bx,by,bw2,16,4);else g.rect(bx,by,bw2,16);g.fill();g.fillStyle=C.side==='WAIT'?'#fff':'#050505';g.textAlign='center';g.textBaseline='middle';g.fillText(C.side,bx+bw2/2,by+8)}
+   if(LIVE){const lm=MARKS.find(m=>m.sym===sym),ag=lm?Math.max(1,Math.round((Date.now()-lm.at)/60000)):0,txt=lm?'LAST SIGNAL · '+lm.side+' · '+(ag<60?ag+'m':ag<1440?Math.round(ag/60)+'h':Math.round(ag/1440)+'d')+' ago':'WATCHING 1M · NO SIGNAL YET';g.font='500 9.5px "JetBrains Mono",ui-monospace,monospace';g.textAlign='right';g.textBaseline='middle';g.fillStyle='rgba(180,180,180,.8)';g.fillText(txt,R-8,padT+14)}
    g.font='11px Inter,system-ui'}}
   /* marks: real-time entries recorded by the server when a 1m candle closed as a rejection at a key level. Fixed bar, fixed price, never redrawn. */
   if(!mini&&MARKS.length){const now=Date.now();MARKS.forEach(m=>{if(m.sym!==sym||m.t<cs[0].t)return;const ix=Math.floor(this.tIdx(m.t));if(ix<i0-1||ix>i1+1||ix>=len)return;const c=cs[ix],buy=m.side==='BUY',x=X(ix),col=buy?'#35d07f':'#ff4d5e',sz=Math.max(6,Math.min(10,bw*.9)),yb=buy?Y(Math.min(c.l,m.price))+sz*1.9:Y(Math.max(c.h,m.price))-sz*1.9;
@@ -735,7 +736,7 @@ class SChart{
    g.fillStyle=TC.tx;if(!LIVE)g.fillText('FEED OFFLINE',padL+8,mainB-16)}
   else{g.textAlign='left';g.textBaseline='top';g.fillStyle=TC.tx2;g.font='600 11px Inter,system-ui';g.fillText(sym+' · '+this.o.tf,padL+8,padT+14)}
  }
- tag(g,t,y,x,w,bg,fg){g.font='600 11px Inter,system-ui';g.fillStyle=bg;g.fillRect(x,y-9,w-2,18);g.fillStyle=fg;g.textAlign='left';g.textBaseline='middle';g.fillText(t,x+5,y);g.font='11px Inter,system-ui'}
+ tag(g,t,y,x,w,bg,fg){g.font='600 11px Inter,system-ui';g.fillStyle=bg;const fs0=String(g.fillStyle);let lum=0;{const m=/^#([0-9a-f]{6})$/i.exec(fs0);if(m){const n=parseInt(m[1],16);lum=(.299*(n>>16)+.587*(n>>8&255)+.114*(n&255))/255}else{const r=/rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(fs0);if(r)lum=(.299*r[1]+.587*r[2]+.114*r[3])/255}}if(lum>.6)fg='#000';g.fillRect(x,y-9,w-2,18);g.fillStyle=fg;g.textAlign='left';g.textBaseline='middle';g.fillText(t,x+5,y);g.font='11px Inter,system-ui'}
 }
 /* ===================== VORTEX — widgets ===================== */
 const spark=(arr,w=90,h=30)=>{const mn=Math.min(...arr),mx=Math.max(...arr),r=mx-mn||1,pts=arr.map((v,i)=>`${(i/(arr.length-1)*w).toFixed(1)},${(h-2-(v-mn)/r*(h-4)).toFixed(1)}`).join(' '),col=arr[arr.length-1]>=arr[0]?'var(--up)':'var(--dn)';return`<svg class="spk" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" preserveAspectRatio="none" aria-hidden="true"><polyline fill="none" stroke="${col}" stroke-width="1.6" stroke-linejoin="round" points="${pts}"/></svg>`};
