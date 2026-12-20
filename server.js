@@ -335,6 +335,59 @@ async function scanSignals() {
 }
 if (SIG_ON) { setInterval(scanSignals, SCAN_MS); setTimeout(scanSignals, 4000); }
 
+
+/* ---- VORTEX marks: real-time sniper entries on the 1-minute chart ----
+   A mark is written ONCE, when a 1m candle has CLOSED as a rejection at a key level (wick through the level, close back on the right side).
+   It is stored with the bar time and price and never changes or moves. Nothing is back-filled after downtime. */
+const MARKS_FILE = process.env.MARKS_FILE || path.join(__dirname, 'data', 'marks.json');
+let marks = [];
+try { const j = JSON.parse(fs.readFileSync(MARKS_FILE, 'utf8')); if (Array.isArray(j)) marks = j.filter(m => m && m.id && m.sym && (m.side === 'BUY' || m.side === 'SELL') && isFinite(+m.price) && isFinite(+m.t)); } catch (e) { /* none yet */ }
+function saveMarks() { try { fs.mkdirSync(path.dirname(MARKS_FILE), { recursive: true }); const tmp = MARKS_FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(marks.slice(0, 5000))); fs.renameSync(tmp, MARKS_FILE); } catch (e) { console.error('marks save failed:', e.message); } }
+const MARK_SYMS = (process.env.MARK_SYMBOLS || 'XAUUSD,NAS100,BTCUSD').split(',').map(x => x.trim().toUpperCase()).filter(Boolean);
+const MARK_GAP = Math.max(5, +process.env.MARK_COOLDOWN_MIN || 20) * 60000;
+const lastSeen = {};
+function markText(m) { return 'VORTEX ' + (m.side === 'BUY' ? '🟢 BUY ' : '🔴 SELL ') + m.sym + '\nPrice: ' + fp(m.price) + '\nKey level: ' + fp(m.level) + ' (' + m.ktf + ', turned ' + m.touches + 'x)' + (m.big ? '\nBIG REVERSAL' : '') + '\nReal time, 1m close. Analysis only.'; }
+async function scanMarks() {
+  if (!SIG_ON) return;
+  for (const sym of MARK_SYMS) {
+    if (!ACTIVE_MAP[sym]) continue;
+    try {
+      const crypto = ACTIVE_MAP[sym][0] === 'binance';
+      if (!crypto && !(tdProxy(ACTIVE_MAP[sym][1]) ? usOpenNow() : fxOpenNow())) continue;
+      const m1 = await series(sym, '1m'); if (!m1 || m1.length < 40) continue;
+      const lastClosed = m1[m1.length - 2];                       // the newest candle that has finished
+      if (!crypto && Date.now() - lastClosed.t > 6 * 60000) continue;   // stale feed: never signal on old data
+      if (lastSeen[sym] === undefined) { lastSeen[sym] = lastClosed.t; continue; }
+      const fresh = m1.slice(0, -1).filter(c => c.t > lastSeen[sym] && Date.now() - c.t < 4 * 60000);
+      lastSeen[sym] = lastClosed.t;
+      if (!fresh.length) continue;
+      const h1 = await series(sym, '1H'), h4 = await series(sym, '4H'), d1 = await series(sym, '1D');
+      const A = cs => { const a = Engine.atr(cs.slice(0, -1), 14); return Array.isArray(a) ? a[a.length - 1] : a; };
+      const a1 = A(h1), a1m = (() => { let t = 0; for (const c of m1.slice(-16, -1)) t += c.h - c.l; return t / 15; })();
+      if (!(a1 > 0) || !(a1m > 0)) continue;
+      const lv = [['1H', h1], ['4H', h4], ['1D', d1]].flatMap(([tf, cs]) => { const a = A(cs); return a > 0 ? Engine.keyLevels(cs.slice(0, -1).slice(-300), a, tf) : []; }).filter(L => L.score >= 4);
+      for (const c of fresh) {
+        const r = c.h - c.l; if (!(r >= 0.5 * a1m)) continue;
+        for (const L of lv) {
+          const buy = L.type === 'V', tol = 0.12 * a1;
+          const touched = buy ? c.l <= L.p + tol && c.l >= L.p - 1.2 * a1 : c.h >= L.p - tol && c.h <= L.p + 1.2 * a1;
+          const back = buy ? c.c > L.p && c.c > c.o : c.c < L.p && c.c < c.o;
+          const wick = buy ? Math.min(c.o, c.c) - c.l : c.h - Math.max(c.o, c.c);
+          if (!touched || !back || wick < 0.4 * r) continue;
+          const side = buy ? 'BUY' : 'SELL';
+          if (marks.some(m => m.sym === sym && (Date.now() - m.at < MARK_GAP || (m.side === side && Math.abs(m.level - L.p) < 0.3 * a1 && Date.now() - m.at < 4 * 3600e3)))) continue;
+          const m = { id: 'M' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4), sym, side, price: c.c, t: c.t, at: Date.now(), tf: '1m', level: L.p, ktf: L.tf, touches: L.touches, score: L.score, big: L.score >= 8 || L.tf !== '1H' };
+          marks.unshift(m); saveMarks();
+          tgSendLogged(markText(m)).catch(() => {});
+          console.log('MARK', side, sym, c.c, 'level', L.p, L.tf);
+        }
+      }
+    } catch (e) { console.error('mark scan', sym, scrub(e.message || String(e))); }
+  }
+}
+const MARK_MS = Math.max(15, +process.env.MARK_SCAN_SEC || 20) * 1000;
+if (SIG_ON) { setInterval(() => scanMarks().catch(() => {}), MARK_MS); setTimeout(() => scanMarks().catch(() => {}), 6000); }
+
 /* http */
 const hits = new Map(), admTry = new Map();
 const limited = ip => { const n = Date.now(), h = hits.get(ip); if (!h || n > h.r) { hits.set(ip, { n: 1, r: n + 60000 }); return false; } return ++h.n > 400; };
@@ -359,7 +412,7 @@ http.createServer(async (req, res) => {
       const site = req.headers['sec-fetch-site'];
       if (req.method !== 'GET' && site && site !== 'same-origin' && site !== 'none') return send(res, 403, { error: 'cross-site request blocked' });
       /* public read-only site: pages + market data + signal history are open (SATURN_PUBLIC=0 locks everything); scan, alerts, Telegram and admin stay behind the password */
-      const open = PASS && process.env.SATURN_PUBLIC !== '0' && req.method === 'GET' && (!u.pathname.startsWith('/api/') || ['/api/health', '/api/quotes', '/api/candles', '/api/signals', '/api/payment'].includes(u.pathname));
+      const open = PASS && process.env.SATURN_PUBLIC !== '0' && req.method === 'GET' && (!u.pathname.startsWith('/api/') || ['/api/health', '/api/quotes', '/api/candles', '/api/signals', '/api/marks', '/api/payment'].includes(u.pathname));
       const payOpen = PASS && process.env.SATURN_PUBLIC !== '0' && (u.pathname === '/api/payment/claim' || u.pathname === '/api/payment' || u.pathname === '/api/payment/claims' || u.pathname === '/api/payment/claims/mark' || u.pathname === '/api/admin/login');
       if (!open && !payOpen && !authed(req)) { if (!PASS) return send(res, 403, { error: 'open this on http://localhost, or set SATURN_PASS' }); res.setHeader('WWW-Authenticate', 'Basic realm="VORTEX"'); return send(res, 401, { error: 'password required' }); }
     }
@@ -480,6 +533,10 @@ http.createServer(async (req, res) => {
     if (limited(ip)) return send(res, 429, { error: 'rate limit' });
     if (u.pathname === '/api/health') return send(res, 200, { live: true, providers: { binance: USE_BINANCE, twelvedata: !!TD_KEY && Object.values(ACTIVE_MAP).some(v => v[0] === 'twelve'), oanda: !!OANDA_TOKEN }, symbols: Object.keys(ACTIVE_MAP), rpm: RPM, signalMode: MODE, minScore: MIN_SCORE, styles: STYLE_KEYS });
     if (u.pathname === '/api/quotes') return send(res, 200, { quotes: await quotes(), t: Date.now() });
+    if (u.pathname === '/api/marks') {
+      const sy = u.searchParams.get('symbol'), lim = Math.min(2000, Math.max(1, parseInt(u.searchParams.get('limit')) || 500));
+      return send(res, 200, { marks: marks.filter(m => !sy || m.sym === sy).slice(0, lim), on: SIG_ON, t: Date.now() });
+    }
     if (u.pathname === '/api/signals') {
       const lim = Math.min(20000, Math.max(1, parseInt(u.searchParams.get('limit')) || 5000));
       return send(res, 200, { signals: signals.filter(s => ACTIVE_MAP[s.sym]).slice(0, lim), scan: { on: SIG_ON, last: scanInfo.last, everySec: SCAN_MS / 1000, err: scanInfo.err, telegram: tgOn(), tgOk: tgState.ok, tgErr: tgState.err, minScore: MIN_SCORE, mode: MODE, styles: SCAN_STYLES, pairs: scanInfo.pairs }, now: Date.now() });
