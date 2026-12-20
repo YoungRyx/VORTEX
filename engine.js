@@ -245,7 +245,7 @@
   function plan(o) {
     const C = o.candles || {}, price = +o.price, D1 = C['1D'], H1 = C['1H'], H4 = C['4H'];
     if (!(price > 0) || !D1 || D1.length < 8 || !H1 || H1.length < 120 || !H4 || H4.length < 60) return { ready: false };
-    const ev = evaluate(Object.assign({}, o, { style: 'day' })), dl = dol(Object.assign({}, o, { style: 'day' }));
+    const ev = o.noTrade ? { direction: 'No Setup' } : evaluate(Object.assign({}, o, { style: 'day' })), dl = dol(Object.assign({}, o, { style: 'day' }));
     const a1 = atr(H1.slice(0, -1)).pop(), a4 = atr(H4.slice(0, -1)).pop();
     if (!(a1 > 0) || !(a4 > 0)) return { ready: false };
     const pools = (dl ? dl.levels : []).filter(l => POOLS.test(l.type)).map(l => ({ p: l.p, type: l.type, up: l.p > price }));
@@ -291,6 +291,32 @@
     return { ready: true, price, atr: a1, dayOpen, dayBias, story, pools, rz: rz.sort((x, y) => Math.abs(x.p - price) - Math.abs(y.p - price)).slice(0, 4), trade: t, target: dl && dl.target };
   }
 
+  /* Inflections: the few levels where a real reversal is likely (a fresh 4H/1D level sitting on liquidity), each with the
+     stop that sits just past the stop-run wick and the next liquidity pool as the target. Only levels that pay at least minRR are kept.
+     When price has already run the level and closed back away from it, the inflection is "live". */
+  function reversals(o) {
+    o = o || {}; const minRR = o.minRR || 3, P0 = plan(Object.assign({}, o, { noTrade: true }));
+    if (!P0.ready) return { ready: false };
+    const price = P0.price, a1 = P0.atr, C = o.candles, m15 = (C['15m'] || []).slice(0, -1).slice(-8), out = [];
+    for (const z of P0.rz) {
+      const sell = z.side === 'sell', d = sell ? -1 : 1, pool = P0.pools.find(q => q.type === z.pool || (q.also || []).includes(z.pool));
+      if (sell ? z.p <= price - 0.6 * a1 : z.p >= price + 0.6 * a1) continue;          // level already behind price
+      let entry = z.p, wick = sell ? z.hi : z.lo, live = false;
+      const touched = m15.filter(c => sell ? c.h >= z.p - 0.15 * a1 : c.l <= z.p + 0.15 * a1);
+      if (touched.length && m15.length) {
+        const lc = m15[m15.length - 1], back = sell ? lc.c < z.p - 0.1 * a1 && lc.c < lc.o : lc.c > z.p + 0.1 * a1 && lc.c > lc.o;
+        if (back && Math.abs(price - z.p) < 1.0 * a1) { live = true; entry = price; wick = sell ? Math.max(...touched.map(c => c.h)) : Math.min(...touched.map(c => c.l)); }
+      }
+      const sl = sell ? Math.max(wick, pool ? pool.p : wick) + 0.2 * a1 : Math.min(wick, pool ? pool.p : wick) - 0.2 * a1, risk = Math.abs(sl - entry);
+      if (!(risk > 0.25 * a1) || risk > 2.2 * a1) continue;
+      const tp = P0.pools.filter(q => (q.p - entry) * d > minRR * risk && (q.p - entry) * d > 2.5 * a1).sort((x, y) => Math.abs(x.p - entry) - Math.abs(y.p - entry))[0];
+      if (!tp) continue;
+      out.push({ p: z.p, side: z.side, d, tf: z.tf, big: z.big, pool: z.pool, live, entry, sl, tp: tp.p, tpName: tp.type, risk, rr: +(Math.abs(tp.p - entry) / risk).toFixed(1), dist: Math.abs(z.p - price) });
+    }
+    out.sort((x, y) => (y.live - x.live) || (x.dist - y.dist));
+    return { ready: true, price, atr: a1, pools: P0.pools, story: P0.story, dayBias: P0.dayBias, infl: out };
+  }
+
   /* stop hunts: a wick takes out an earlier swing high/low (where stops sit) and the candle closes back inside */
   function sweeps(cs, o) {
     o = o || {}; const k = 3, look = o.look || 90, n = cs.length, out = [];
@@ -302,5 +328,5 @@
     }
     return out.sort((a, b) => a.i - b.i);
   }
-  return { evaluate, dol, plan, sweeps, DOL_TF, atr, msLevels, storyline, MIN_SCORE, MODES, STYLES };
+  return { evaluate, dol, plan, reversals, sweeps, DOL_TF, atr, msLevels, storyline, MIN_SCORE, MODES, STYLES };
 });

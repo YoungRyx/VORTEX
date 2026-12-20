@@ -342,6 +342,16 @@ setInterval(() => { const n = Date.now(); for (const [k, v] of hits) if (n > v.r
 const send = (res, code, body, type = 'application/json') => { res.writeHead(code, { 'Content-Type': type + '; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' }); res.end(typeof body === 'string' ? body : JSON.stringify(body)); };
 const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-src https://s.tradingview.com https://www.tradingview.com https://www.tradingview-widget.com; frame-ancestors 'none'; base-uri 'none'";
 const INDEX = path.join(__dirname, 'public', 'index.html');
+/* ---- payments: admin-editable methods + "I've paid" claims. File store (set PAYMENT_FILE to a persistent disk on Render). ---- */
+const PAY_FILE = process.env.PAYMENT_FILE || path.join(__dirname, 'data', 'payment.json');
+let PAY = { methods: { aba: { on: false, title: 'ABA PayWay', name: '', account: '', note: '', qr: '' }, crypto: { on: false, title: 'Crypto', coin: 'USDT', network: 'TRC20', address: '', note: '', qr: '' }, qr: { on: false, title: 'Scan to pay', note: '', qr: '' } }, plans: { pro: 29, elite: 79 }, claims: [] };
+try { const j = JSON.parse(fs.readFileSync(PAY_FILE, 'utf8')); PAY = Object.assign(PAY, j, { methods: Object.assign(PAY.methods, j.methods || {}) }); } catch (e) { /* first run */ }
+const savePay = () => { try { fs.mkdirSync(path.dirname(PAY_FILE), { recursive: true }); fs.writeFileSync(PAY_FILE, JSON.stringify(PAY)); } catch (e) { console.warn('could not save payment settings:', e.message); } };
+const ADM = new Map(); /* admin session tokens (memory only) */
+const admOk = req => { const t = req.headers['x-admin-token']; const e = t && ADM.get(t); if (e && e > Date.now()) return true; return false; };
+const readBody = async (req, max) => { let raw = ''; for await (const c of req) { raw += c; if (raw.length > max) throw Object.assign(new Error('payload too large'), { code: 413 }); } return raw; };
+const clip = (v, n) => String(v == null ? '' : v).slice(0, n);
+const cleanQr = v => { v = String(v || ''); return /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(v) && v.length < 1200000 ? v : ''; };
 http.createServer(async (req, res) => {
   try {
     const u = new URL(req.url, 'http://x'), ip = req.socket.remoteAddress || '?';
@@ -349,8 +359,9 @@ http.createServer(async (req, res) => {
       const site = req.headers['sec-fetch-site'];
       if (req.method !== 'GET' && site && site !== 'same-origin' && site !== 'none') return send(res, 403, { error: 'cross-site request blocked' });
       /* public read-only site: pages + market data + signal history are open (SATURN_PUBLIC=0 locks everything); scan, alerts, Telegram and admin stay behind the password */
-      const open = PASS && process.env.SATURN_PUBLIC !== '0' && req.method === 'GET' && (!u.pathname.startsWith('/api/') || ['/api/health', '/api/quotes', '/api/candles', '/api/signals'].includes(u.pathname));
-      if (!open && !authed(req)) { if (!PASS) return send(res, 403, { error: 'open this on http://localhost, or set SATURN_PASS' }); res.setHeader('WWW-Authenticate', 'Basic realm="VORTEX"'); return send(res, 401, { error: 'password required' }); }
+      const open = PASS && process.env.SATURN_PUBLIC !== '0' && req.method === 'GET' && (!u.pathname.startsWith('/api/') || ['/api/health', '/api/quotes', '/api/candles', '/api/signals', '/api/payment'].includes(u.pathname));
+      const payOpen = PASS && process.env.SATURN_PUBLIC !== '0' && (u.pathname === '/api/payment/claim' || u.pathname === '/api/payment' || u.pathname === '/api/payment/claims' || u.pathname === '/api/payment/claims/mark' || u.pathname === '/api/admin/login');
+      if (!open && !payOpen && !authed(req)) { if (!PASS) return send(res, 403, { error: 'open this on http://localhost, or set SATURN_PASS' }); res.setHeader('WWW-Authenticate', 'Basic realm="VORTEX"'); return send(res, 401, { error: 'password required' }); }
     }
     if (req.method === 'POST' && u.pathname === '/api/admin/login') {
       const AU = process.env.ADMIN_USER, AP = process.env.ADMIN_PASS;
@@ -362,7 +373,32 @@ http.createServer(async (req, res) => {
       const eq = (x, y) => { const m = Buffer.from(String(x)), n = Buffer.from(String(y)); return m.length === n.length && require('crypto').timingSafeEqual(m, n); };
       const good = eq(String(b.user || '').trim().toLowerCase(), AU.trim().toLowerCase()) & eq(b.pass || '', AP);
       if (!good) { st.n++; if (st.n >= 5) { st.until = Date.now() + 60000; st.n = 0; } admTry.set(ip, st); return send(res, 401, { ok: false, error: 'Invalid username or password.' }); }
-      admTry.delete(ip); return send(res, 200, { ok: true });
+      admTry.delete(ip); const tok = require('crypto').randomBytes(24).toString('hex'); ADM.set(tok, Date.now() + 8 * 36e5); return send(res, 200, { ok: true, token: tok });
+    }
+    if (u.pathname === '/api/payment' && req.method === 'GET') return send(res, 200, { methods: PAY.methods, plans: PAY.plans });
+    if (u.pathname === '/api/payment' && req.method === 'POST') {
+      if (!admOk(req)) return send(res, 401, { error: 'admin sign-in required' });
+      let b; try { b = JSON.parse(await readBody(req, 3.5e6) || '{}'); } catch (e) { return send(res, e.code || 400, { error: e.message }); }
+      const m = b.methods || {}, o = PAY.methods;
+      o.aba = { on: !!(m.aba && m.aba.on), title: clip(m.aba && m.aba.title || 'ABA PayWay', 40), name: clip(m.aba && m.aba.name, 80), account: clip(m.aba && m.aba.account, 60), note: clip(m.aba && m.aba.note, 300), qr: cleanQr(m.aba && m.aba.qr) };
+      o.crypto = { on: !!(m.crypto && m.crypto.on), title: clip(m.crypto && m.crypto.title || 'Crypto', 40), coin: clip(m.crypto && m.crypto.coin, 20), network: clip(m.crypto && m.crypto.network, 30), address: clip(m.crypto && m.crypto.address, 140), note: clip(m.crypto && m.crypto.note, 300), qr: cleanQr(m.crypto && m.crypto.qr) };
+      o.qr = { on: !!(m.qr && m.qr.on), title: clip(m.qr && m.qr.title || 'Scan to pay', 40), note: clip(m.qr && m.qr.note, 300), qr: cleanQr(m.qr && m.qr.qr) };
+      if (b.plans) PAY.plans = { pro: Math.max(0, Math.min(9999, +b.plans.pro || 0)), elite: Math.max(0, Math.min(9999, +b.plans.elite || 0)) };
+      savePay(); return send(res, 200, { ok: true });
+    }
+    if (u.pathname === '/api/payment/claim' && req.method === 'POST') {
+      if (limited(ip)) return send(res, 429, { error: 'rate limit' });
+      let b; try { b = JSON.parse(await readBody(req, 4096) || '{}'); } catch (e) { return send(res, e.code || 400, { error: e.message }); }
+      if (!b.email || !/.+@.+/.test(String(b.email))) return send(res, 400, { error: 'email required' });
+      PAY.claims.unshift({ id: require('crypto').randomBytes(5).toString('hex'), t: Date.now(), name: clip(b.name, 80), email: clip(b.email, 120), plan: clip(b.plan, 20), method: clip(b.method, 20), ref: clip(b.ref, 120), status: 'pending' });
+      PAY.claims = PAY.claims.slice(0, 500); savePay(); return send(res, 200, { ok: true });
+    }
+    if (u.pathname === '/api/payment/claims' && req.method === 'GET') { if (!admOk(req)) return send(res, 401, { error: 'admin sign-in required' }); return send(res, 200, { claims: PAY.claims }); }
+    if (u.pathname === '/api/payment/claims/mark' && req.method === 'POST') {
+      if (!admOk(req)) return send(res, 401, { error: 'admin sign-in required' });
+      let b; try { b = JSON.parse(await readBody(req, 1024) || '{}'); } catch (e) { return send(res, 400, { error: 'bad json' }); }
+      const c = PAY.claims.find(x => x.id === b.id); if (!c) return send(res, 404, { error: 'not found' });
+      c.status = ['approved', 'rejected', 'pending'].includes(b.status) ? b.status : c.status; savePay(); return send(res, 200, { ok: true });
     }
     if (req.method === 'POST' && u.pathname === '/api/signals/mark') {
       if (limited(ip)) return send(res, 429, { error: 'rate limit' });
