@@ -517,13 +517,6 @@ function callRaw(sym){const P=planFor(sym);if(!P||!P.ready)return null;const px=
  if(T&&T.state!=='none'&&T.entry>0){const sell=T.dir==='Short',ok=T.state==='active'||(sell?T.entry>px:T.entry<px);
   if(ok)return{side:sell?'SELL':'BUY',live:T.state==='active',lo:T.state==='active'?px:Math.min(T.lo,T.hi),hi:T.state==='active'?px:Math.max(T.lo,T.hi),at:T.entry,bad:T.sl,aim:T.tp,aimName:T.tpName||'',why:T.why||[],P}}
  const z=P.rz.find(x=>x.side==='sell'?x.p>px:x.p<px);return{side:'WAIT',at:z?z.p:null,zone:z||null,why:['No clean level to act on right now. Let price come to a zone.'],P}}
-/* swing turns: confirmed reversals (a swing of at least ~3 ATR). The newest turn is not confirmed until price leaves it. */
-function zigzag(cs){const n=cs.length;if(n<40||!window.Engine)return[];const A=Engine.atr(cs.slice(-Math.min(n,500))),at=A[A.length-1]||0;if(!at)return[];const th=at*2.3,out=[];let lo=0,hi=0,dir=0,ext=0;
- for(let i=1;i<n;i++){
-  if(dir===0){if(cs[i].l<cs[lo].l)lo=i;if(cs[i].h>cs[hi].h)hi=i;if(cs[i].h-cs[lo].l>=th&&lo<i){out.push({i:lo,t:'L'});dir=1;ext=i}else if(cs[hi].h-cs[i].l>=th&&hi<i){out.push({i:hi,t:'H'});dir=-1;ext=i}}
-  else if(dir===1){if(cs[i].h>cs[ext].h)ext=i;else if(cs[ext].h-cs[i].l>=th){out.push({i:ext,t:'H'});dir=-1;ext=i}}
-  else{if(cs[i].l<cs[ext].l)ext=i;else if(cs[i].h-cs[ext].l>=th){out.push({i:ext,t:'L'});dir=1;ext=i}}}
- return out}
 /* A call is locked once it is posted: it stays the same until price invalidates it or it has played out, so the signal does not change every refresh. */
 const CALLLOCK=(()=>{try{return JSON.parse(localStorage.getItem('vortex:calls')||'{}')}catch(e){return{}}})(),CALLSEEN={};
 const saveLocks=()=>{try{localStorage.setItem('vortex:calls',JSON.stringify(CALLLOCK))}catch(e){}};
@@ -670,10 +663,6 @@ class SChart{
    if(R.target){const T=R.target,y=Math.round(Y(T.p))+.5,col=T.up?'#e01fe0':'#ff2d6f',hh=.4*R.atr;g.fillStyle=col+'26';g.fillRect(padL,Y(T.p+hh),W-padR-padL,Y(T.p-hh)-Y(T.p+hh));g.strokeStyle=col;g.lineWidth=2;g.beginPath();g.moveTo(padL,y);g.lineTo(W-padR,y);g.stroke();g.lineWidth=1;
     const t1='Target: '+T.name+'  '+nf(T.p,dec),t2='PoT '+T.pot.toFixed(1)+'%  ·  conviction '+T.conv;g.font='700 11px Inter,system-ui';const w=Math.max(g.measureText(t1).width,g.measureText(t2).width)+16,bx=W-padR-w-8,by=y+(T.up?4:-40);g.fillStyle='rgba(20,20,24,.92)';g.fillRect(bx,by,w,36);g.strokeStyle=col;g.strokeRect(bx+.5,by+.5,w-1,35);g.fillStyle=col;g.textAlign='left';g.textBaseline='top';g.fillText(t1,bx+8,by+5);g.font='11px Inter,system-ui';g.fillStyle='#c8d6e5';g.fillText(t2,bx+8,by+20)}
    g.font='11px Inter,system-ui'}}
-  if(this.ind.plan&&!mini){const kz=len+'|'+cs[len-1].t+'|'+this.tf;if(this.zzk!==kz){this.zzk=kz;try{this.zz=zigzag(cs)}catch(e){this.zz=[]}}
-   (this.zz||[]).forEach(z=>{if(z.i<this.vs-1||z.i>this.vs+vn)return;const hi=z.t==='H',x=X(z.i),y=Y(hi?cs[z.i].h:cs[z.i].l);if(y<padT+4||y>padT+priceH-4)return;const col=hi?'#ff4d5e':'#35d07f';let off=hi?-24:24;if(y+off<padT+10||y+off>padT+priceH-10)off=-off;
-    /* arrow sits outside the wick and points the way price left */
-    const ty=y+off,tipY=hi?ty+10:ty-10;g.strokeStyle='rgba(0,0,0,.85)';g.lineWidth=4;g.beginPath();g.moveTo(x,ty);g.lineTo(x,tipY-(hi?4:-4));g.stroke();g.strokeStyle=col;g.lineWidth=1.6;g.beginPath();g.moveTo(x,ty);g.lineTo(x,tipY-(hi?4:-4));g.stroke();g.fillStyle=col;g.beginPath();g.moveTo(x,tipY);g.lineTo(x-7,tipY+(hi?-10:10));g.lineTo(x+7,tipY+(hi?-10:10));g.closePath();g.fill();g.lineWidth=1})}
   /* Plan overlay (minimal): liquidity lines, ONE entry level per call, SL, TP, and an inflection arrow at the reversal level. */
   if(this.ind.plan&&!mini){const PL=planFor(sym);if(PL&&PL.ready){const C=callFor(sym),R=W-padR,items=[],px=Q[sym].price;
    const line=(p,col,dash,w,al)=>{const y=Math.round(Y(p))+.5;if(y<padT-2||y>padT+priceH+2)return null;g.globalAlpha=al;g.strokeStyle=col;g.lineWidth=w;g.setLineDash(dash);g.beginPath();g.moveTo(padL,y);g.lineTo(R,y);g.stroke();g.setLineDash([]);g.lineWidth=1;g.globalAlpha=1;return y};
