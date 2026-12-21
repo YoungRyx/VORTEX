@@ -642,7 +642,7 @@ class SChart{
   const bb=this.ind.boll?boll(cl):null;let mn=1/0,mx=-1/0;
   for(let i=i0;i<=i1;i++){mn=Math.min(mn,cs[i].l);mx=Math.max(mx,cs[i].h);if(bb&&bb.up[i]!=null){mx=Math.max(mx,bb.up[i]);mn=Math.min(mn,bb.lo[i])}}
   if(!isFinite(mn)){return}
-  if(this.ind.plan&&!mini&&!this.pr){try{const C0=callFor(sym);if(C0&&C0.side!=='WAIT')[C0.at].forEach(v=>{if(v>0&&v<mx*1.15&&v>mn*.85){mx=Math.max(mx,v);mn=Math.min(mn,v)}})}catch(e){}}
+  if(this.ind.plan&&!mini&&!this.pr){try{const C0=callFor(sym);if(C0&&C0.side!=='WAIT'){const r0=mx-mn||mx*.001;[C0.at].forEach(v=>{if(v>0&&v<mx+r0*.6&&v>mn-r0*.6){mx=Math.max(mx,v);mn=Math.min(mn,v)}})}}catch(e){}}
   const tr=this.trade;if(tr&&tr.entry){[tr.entry,tr.sl,tr.tp].forEach(v=>{if(v>0&&v<mx*1.15&&v>mn*.85){mx=Math.max(mx,v);mn=Math.min(mn,v)}})}
   const pad=(mx-mn)*.08||mx*.001;mn-=pad;mx+=pad*(mini?1:1.6);if(this.pr){mn=this.pr.mn;mx=this.pr.mx;const mid=(mn+mx)/2,minR=Math.abs(mid)*1e-6||1e-9;if(mx-mn<minR){mn=mid-minR/2;mx=mid+minR/2}}
   const X=i=>padL+(i-this.vs+.5)*bw,Y=p=>padT+(mx-p)/(mx-mn)*priceH;
