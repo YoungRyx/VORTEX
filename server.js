@@ -358,12 +358,26 @@ async function scanMarks() {
       const m1 = await series(sym, '1m'); if (!m1 || m1.length < 40) continue;
       const lastClosed = m1[m1.length - 2];                       // the newest candle that has finished
       if (!crypto && Date.now() - lastClosed.t > 6 * 60000) continue;   // stale feed: never signal on old data
-      if (lastSeen[sym] === undefined) { lastSeen[sym] = lastClosed.t; continue; }
+      if (lastSeen[sym] === undefined) {
+        lastSeen[sym] = lastClosed.t;
+        /* after a restart/redeploy: rebuild the recent marks from the same rule so nothing disappears. Rule is non-repainting, so this equals what fired live. No Telegram for these. */
+        try {
+          const bs = []; for (const [tf, ms] of [['1H', 3600e3], ['4H', 14400e3], ['1D', 86400e3]]) bs.push({ tf, ms, cs: (await series(sym, tf)).slice(0, -1) });
+          const sg0 = Engine.signals(m1.slice(0, -1), bs, { gap: Math.round(MARK_GAP / 60000), relevel: 60 });
+          let add = 0;
+          for (const q of sg0) {
+            if (q.t < Date.now() - 36 * 3600e3 || marks.some(m => m.sym === sym && Math.abs(m.t - q.t) < 90e3 && m.side === q.side)) continue;
+            marks.push({ id: 'B' + q.t.toString(36) + sym.slice(0, 2), sym, side: q.side, price: q.price, t: q.t, at: q.t + 60000, tf: '1m', level: q.level, ktf: q.ktf, touches: q.touches, score: q.score, big: q.big, backfill: true }); add++;
+          }
+          if (add) { marks.sort((a, b) => b.at - a.at); saveMarks(); console.log('marks rebuilt', sym, add); }
+        } catch (e) { console.error('marks rebuild', sym, e.message); }
+        continue;
+      }
       const fresh = m1.slice(0, -1).filter(c => c.t > lastSeen[sym] && Date.now() - c.t < 4 * 60000);
       lastSeen[sym] = lastClosed.t;
       if (!fresh.length) continue;
       const sets = []; for (const [tf, ms] of [['1H', 3600e3], ['4H', 14400e3], ['1D', 86400e3]]) sets.push({ tf, ms, cs: await series(sym, tf) });
-      const closed = m1.slice(0, -1).slice(-240);
+      const closed = m1.slice(0, -1).slice(-480);
       const sg = Engine.signals(closed, sets.map(x => ({ tf: x.tf, ms: x.ms, cs: x.cs.slice(0, -1) })), { gap: Math.round(MARK_GAP / 60000), relevel: 60 });
       for (const q of sg) {
         if (!fresh.some(c => c.t === q.t)) continue;
