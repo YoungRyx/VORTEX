@@ -274,7 +274,7 @@
     let step = 0; { const d = []; for (let i = Math.max(1, n - 30); i < n; i++) d.push(cs[i].t - cs[i - 1].t); d.sort((a, b) => a - b); step = d[d.length >> 1] || 3600000; }
     const A = atr(cs, 14), S = sets.map(x => ({ tf: x.tf, cs: x.cs, ms: x.ms, at: atr(x.cs, 14), e: 0 }));
     const minScore = o.minScore || 4, gap = o.gap || 6, from = Math.max(20, o.from || 20);
-    let key = '', lv = [], aRef = 0, last = -99; const lastLv = [];
+    let key = '', lv = [], aRef = 0, last = -99; const lastLv = [], TD = [];
     for (let i = 0; i < n; i++) {
       const close = cs[i].t + step; let k = '';
       for (const x of S) { while (x.e < x.cs.length && x.cs[x.e].t + x.ms <= close) x.e++; k += x.e + '|'; }
@@ -283,12 +283,14 @@
         key = k; aRef = 0;
         lv = S.flatMap(x => { if (x.e < 40) return []; const a = x.at[x.e - 1]; if (!(a > 0)) return []; if (!aRef) aRef = a; return keyLevels(x.cs.slice(Math.max(0, x.e - 300), x.e), a, x.tf); }).filter(L => L.score >= minScore);
       }
+      /* trend filter: only trade WITH the 1H move of the last ~5 days (counter-trend reversals were the losing group in backtests) */
+      let tdir = 0; if (o.trend !== false) { const x = S[0]; if (x && x.e > 125) tdir = Math.sign(x.cs[x.e - 1].c - x.cs[x.e - 121].c); } TD[i] = tdir;
       const a = A[i]; if (!(a > 0) || !lv.length) continue;
       const c = cs[i], r = c.h - c.l; if (!(r >= 0.5 * a)) continue;
       if (i - last < gap) continue;
       const tol = Math.max(0.15 * a, 0.03 * (aRef || a)), deep = Math.max(1.5 * a, 0.25 * (aRef || a));
       for (const L of lv) {
-        const buy = L.type === 'V';
+        const buy = L.type === 'V'; if (tdir && (buy ? tdir < 0 : tdir > 0)) continue;
         const touched = buy ? c.l <= L.p + tol && c.l >= L.p - deep : c.h >= L.p - tol && c.h <= L.p + deep;
         const back = buy ? c.c > L.p && c.c > c.o : c.c < L.p && c.c < c.o;
         const wick = buy ? Math.min(c.o, c.c) - c.l : c.h - Math.max(c.o, c.c);
@@ -306,6 +308,7 @@
         if (!(a > 0) || r < a || i - w.from < 10) continue;
         const bsl = w.side === 'BSL', wk = bsl ? c.h - Math.max(c.o, c.c) : Math.min(c.o, c.c) - c.l;
         if (wk < 0.55 * r || (bsl ? c.c >= c.o : c.c <= c.o)) continue;
+        if (TD[i] && (bsl ? TD[i] > 0 : TD[i] < 0)) continue;
         out.push({ i, t: c.t, side: bsl ? 'SELL' : 'BUY', price: c.c, level: w.p, ktf: 'sweep', touches: 1, score: 5, big: r >= 1.8 * a });
       }
     } catch (e) { /* keep level signals */ }

@@ -16,6 +16,7 @@ showLvl   = input.bool(true, "Draw key levels", group=g1)
 g2 = "Signals"
 gapBars   = input.int(6,  "Min bars between arrows", minval=1, group=g2)
 relevel   = input.int(40, "Don't re-signal same level for (bars)", minval=1, group=g2)
+useTrend  = input.bool(true, "Trend filter (trade with the 1H trend only)", group=g2, tooltip="Backtests: counter-trend reversals were the losing group. ON = fewer arrows, only in the direction of the last ~5 days of 1H movement.")
 useSweep  = input.bool(true, "Trigger B: swing sweep", group=g2)
 showTable = input.bool(true, "Show status box", group=g2)
 colUp = input.color(#35d07f, "BUY colour", group="Colours")
@@ -81,6 +82,9 @@ f_piv() =>
     float lB = pl12 and lBr >= 1.5 and lBo < 1.5 ? low[12] : na
     float lBx = pl12 and lBr >= 1.5 and lBo < 1.5 ? lBr : na
     [time[1], a[1], close[1], hA[1], hAx[1], hB[1], hBx[1], lA[1], lAx[1], lB[1], lBx[1]]
+
+float mom = request.security(syminfo.tickerid, tf0, close[1] - close[121], lookahead=barmerge.lookahead_on)
+int tdir = useTrend and not na(mom) ? (mom > 0 ? 1 : mom < 0 ? -1 : 0) : 0
 
 [t0, a0, c0, hA0, hAr0, hB0, hBr0, lA0, lAr0, lB0, lBr0] = request.security(syminfo.tickerid, tf0, f_piv(), lookahead=barmerge.lookahead_on)
 [t1, a1, c1, hA1, hAr1, hB1, hBr1, lA1, lAr1, lB1, lBr1] = request.security(syminfo.tickerid, tf1, f_piv(), lookahead=barmerge.lookahead_on)
@@ -221,11 +225,12 @@ if barstate.isconfirmed
                 float sc = f_score(i)
                 if sc >= minScore
                     bool buy = array.get(lvT, i) == -1
+                    bool trendOk = tdir == 0 or (buy ? tdir > 0 : tdir < 0)
                     float p = array.get(lvP, i)
                     bool touched = buy ? (low <= p + tol and low >= p - deep) : (high >= p - tol and high <= p + deep)
                     bool back = buy ? (close > p and close > open) : (close < p and close < open)
                     float wick = buy ? math.min(open, close) - low : high - math.max(open, close)
-                    if touched and back and wick >= 0.4 * rng
+                    if trendOk and touched and back and wick >= 0.4 * rng
                         bool dup = false
                         if array.size(rlP) > 0
                             for k = 0 to array.size(rlP) - 1
@@ -246,7 +251,7 @@ if barstate.isconfirmed
                                 array.remove(rlI, 0)
 
     // ── trigger B: stop-hunt rejection ──
-    if useSweep and not hit and bar_index >= 20 and bar_index - lastSig >= gapBars and (bSell != bBuy)
+    if useSweep and not hit and bar_index >= 20 and bar_index - lastSig >= gapBars and (bSell != bBuy) and (tdir == 0 or (bBuy ? tdir > 0 : tdir < 0))
         sigBuy := bBuy
         sigSell := bSell
         sigLvl := bLvl
