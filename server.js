@@ -345,10 +345,11 @@ try { const j = JSON.parse(fs.readFileSync(MARKS_FILE, 'utf8')); if (Array.isArr
 function saveMarks() { try { fs.mkdirSync(path.dirname(MARKS_FILE), { recursive: true }); const tmp = MARKS_FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(marks.slice(0, 5000))); fs.renameSync(tmp, MARKS_FILE); } catch (e) { console.error('marks save failed:', e.message); } }
 const MARK_SYMS = (process.env.MARK_SYMBOLS || 'XAUUSD,NAS100,BTCUSD').split(',').map(x => x.trim().toUpperCase()).filter(Boolean);
 const MARK_GAP = Math.max(5, +process.env.MARK_COOLDOWN_MIN || 20) * 60000;
-const lastSeen = {};
+const lastSeen = {}; const markScan = { last: 0, err: '' };
 function markText(m) { return 'VORTEX ' + (m.side === 'BUY' ? '🟢 BUY ' : '🔴 SELL ') + m.sym + '\nPrice: ' + fp(m.price) + '\nKey level: ' + fp(m.level) + ' (' + m.ktf + ', turned ' + m.touches + 'x)' + (m.big ? '\nBIG REVERSAL' : '') + '\nReal time, 1m close. Analysis only.'; }
 async function scanMarks() {
   if (!SIG_ON) return;
+  markScan.last = Date.now();
   for (const sym of MARK_SYMS) {
     if (!ACTIVE_MAP[sym]) continue;
     try {
@@ -373,7 +374,7 @@ async function scanMarks() {
         tgSendLogged(markText(m)).catch(() => {});
         console.log('MARK', side, sym, q.price, 'level', q.level, q.ktf);
       }
-    } catch (e) { console.error('mark scan', sym, scrub(e.message || String(e))); }
+    } catch (e) { markScan.err = scrub(e.message || String(e)); console.error('mark scan', sym, markScan.err); }
   }
 }
 const MARK_MS = Math.max(15, +process.env.MARK_SCAN_SEC || 20) * 1000;
@@ -526,7 +527,7 @@ http.createServer(async (req, res) => {
     if (u.pathname === '/api/quotes') return send(res, 200, { quotes: await quotes(), t: Date.now() });
     if (u.pathname === '/api/marks') {
       const sy = u.searchParams.get('symbol'), lim = Math.min(2000, Math.max(1, parseInt(u.searchParams.get('limit')) || 500));
-      return send(res, 200, { marks: marks.filter(m => !sy || m.sym === sy).slice(0, lim), on: SIG_ON, t: Date.now() });
+      return send(res, 200, { marks: marks.filter(m => !sy || m.sym === sy).slice(0, lim), on: SIG_ON, t: Date.now(), scan: { on: SIG_ON, everySec: MARK_MS / 1000, syms: MARK_SYMS, last: markScan.last, err: markScan.err } });
     }
     if (u.pathname === '/api/signals') {
       const lim = Math.min(20000, Math.max(1, parseInt(u.searchParams.get('limit')) || 5000));
