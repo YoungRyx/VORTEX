@@ -81,9 +81,12 @@ const clean = a => a.filter(c => c.t > 0 && c.o > 0 && c.h > 0 && c.l > 0 && c.c
 const PYTH = (process.env.PYTH_BASE || 'https://benchmarks.pyth.network').replace(/\/$/, '');
 const PYTH_RES = { '1m': ['1', 60], '5m': ['5', 300], '15m': ['15', 900], '30m': ['30', 1800], '1H': ['60', 3600], '4H': ['240', 14400], '1D': ['D', 86400] };
 const PYTH_ON = !['binance', 'twelve'].includes(process.env.GOLD_FEED || '');
+async function pythHist(r, from, to) {
+  let err; for (const sym of ['Metal.XAU/USD', encodeURIComponent('Metal.XAU/USD')]) { try { return await getJSON(`${PYTH}/v1/shims/tradingview/history?symbol=${sym}&resolution=${r}&from=${from}&to=${to}`); } catch (e) { err = e; } } throw err;
+}
 async function pythCandles(tf) {
   const [r, sec] = PYTH_RES[tf], to = Math.floor(Date.now() / 1000), from = to - sec * 520;
-  const j = await getJSON(`${PYTH}/v1/shims/tradingview/history?symbol=${encodeURIComponent('Metal.XAU/USD')}&resolution=${r}&from=${from}&to=${to}`);
+  const j = await pythHist(r, from, to);
   if (!j || j.s !== 'ok' || !Array.isArray(j.t) || !j.t.length) throw new Error('Pyth: no data');
   return clean(j.t.map((t, i) => ({ t: t * 1000, o: +j.o[i], h: +j.h[i], l: +j.l[i], c: +j.c[i], v: +(j.v && j.v[i] || 0) })));
 }
@@ -447,11 +450,13 @@ async function histCandles(sym) {
   const to = Date.now(), from = to - HIST_DAYS * 864e5, out = [];
   try {
     if (sym === 'XAUUSD' && PYTH_ON) {
-      for (let a = from; a < to; a += 2 * 864e5) {
-        const j = await getJSON(`${PYTH}/v1/shims/tradingview/history?symbol=${encodeURIComponent('Metal.XAU/USD')}&resolution=1&from=${Math.floor(a / 1000)}&to=${Math.floor(Math.min(to, a + 2 * 864e5) / 1000)}`);
-        if (j && j.s === 'ok' && Array.isArray(j.t)) j.t.forEach((t, i) => out.push({ t: t * 1000, o: +j.o[i], h: +j.h[i], l: +j.l[i], c: +j.c[i], v: 0 }));
-      }
-      if (out.length > 200) return clean(out);
+      try {
+        for (let a = from; a < to; a += 2 * 864e5) {
+          const j = await pythHist('1', Math.floor(a / 1000), Math.floor(Math.min(to, a + 2 * 864e5) / 1000));
+          if (j && j.s === 'ok' && Array.isArray(j.t)) j.t.forEach((t, i) => out.push({ t: t * 1000, o: +j.o[i], h: +j.h[i], l: +j.l[i], c: +j.c[i], v: 0 }));
+        }
+        if (out.length > 200) return clean(out);
+      } catch (e) { console.error('history pyth', scrub(e.message || String(e)), '→ using PAXG'); }
       out.length = 0;
     }
     if (ACTIVE_MAP[sym] && ACTIVE_MAP[sym][0] === 'binance') {
