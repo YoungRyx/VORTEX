@@ -346,6 +346,9 @@ body .term.hw .rz-w,body .term.hi .rz-i{display:none!important}
 .dnav a,.nav a{transition:transform .2s ease,background .2s ease,color .2s ease}.dnav a:hover{transform:translateX(3px)}
 .vx-board tr{transition:background .2s}.vx-board tbody tr:hover{background:rgba(255,255,255,.04)}
 @media(prefers-reduced-motion:reduce){.vh h1,.vh .vh-eye,.vh .vh-sub,.vh .vh-cta,.vh .vh-card{animation:none}.vh h1 .g,.vh-bg,.vh-eye.l i{animation:none}}
+/* selected timeframe / toggle buttons: always readable (text takes the page background colour) */
+.tfs .tf.on,.tf.on,.seg button.on,.tog button.on,.btnchip.on{background:var(--tx)!important;color:var(--bg)!important;border-color:var(--tx)!important}
+.tfs .tf.on *,.seg button.on *,.tog button.on *{color:inherit!important}
 </style>
 </head><body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><linearGradient id="sg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d6d6d6"/><stop offset="1" stop-color="#bdbdbd"/></linearGradient></defs></svg>
