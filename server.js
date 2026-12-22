@@ -373,11 +373,74 @@ if (SIG_ON) { setInterval(scanSignals, SCAN_MS); setTimeout(scanSignals, 4000); 
 const MARKS_FILE = process.env.MARKS_FILE || path.join(__dirname, 'data', 'marks.json');
 let marks = [];
 try { const j = JSON.parse(fs.readFileSync(MARKS_FILE, 'utf8')); if (Array.isArray(j)) marks = j.filter(m => m && m.id && m.sym && (m.side === 'BUY' || m.side === 'SELL') && isFinite(+m.price) && isFinite(+m.t)); } catch (e) { /* none yet */ }
-function saveMarks() { try { fs.mkdirSync(path.dirname(MARKS_FILE), { recursive: true }); const tmp = MARKS_FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(marks.slice(0, 5000))); fs.renameSync(tmp, MARKS_FILE); } catch (e) { console.error('marks save failed:', e.message); } }
+function saveMarks() { try { fs.mkdirSync(path.dirname(MARKS_FILE), { recursive: true }); const tmp = MARKS_FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(marks.slice(0, 5000))); fs.renameSync(tmp, MARKS_FILE); } catch (e) { console.error('marks save failed:', e.message); } try { gistPush(); } catch (e) { /* later */ } }
 const MARK_SYMS = (process.env.MARK_SYMBOLS || 'XAUUSD,NAS100,BTCUSD').split(',').map(x => x.trim().toUpperCase()).filter(Boolean);
 const MARK_GAP = Math.max(5, +process.env.MARK_COOLDOWN_MIN || 20) * 60000;
 const lastSeen = {}; const markScan = { last: 0, err: '' };
 function markText(m) { return 'VORTEX ' + (m.side === 'BUY' ? '🟢 BUY ' : '🔴 SELL ') + m.sym + '\nPrice: ' + fp(m.price) + '\nKey level: ' + fp(m.level) + ' (' + m.ktf + ', turned ' + m.touches + 'x)' + (m.big ? '\nBIG REVERSAL' : '') + '\nReal time, 1m close. Analysis only.'; }
+/* ---- backup: Render's free disk is wiped on every deploy, so the record is also mirrored to a private GitHub Gist (set GITHUB_TOKEN with the "gist" scope + MARKS_GIST_ID) and restored on start ---- */
+const GH_TOKEN = process.env.GITHUB_TOKEN || process.env.MARKS_GIST_TOKEN || '', GIST_ID = process.env.MARKS_GIST_ID || '';
+const gist = { on: !!(GH_TOKEN && GIST_ID), last: 0, err: '', restored: 0 }; let gistTimer = null, gistDirty = false;
+async function gistFetch(method, body) {
+  const ac = new AbortController(), t = setTimeout(() => ac.abort(), 15000);
+  try { const r = await fetch('https://api.github.com/gists/' + GIST_ID, { method, headers: { Authorization: 'Bearer ' + GH_TOKEN, Accept: 'application/vnd.github+json', 'User-Agent': 'vortex', 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: ac.signal }); if (!r.ok) throw new Error('GitHub HTTP ' + r.status); return await r.json(); } finally { clearTimeout(t); }
+}
+function gistPush() {
+  if (!gist.on) return; gistDirty = true; if (gistTimer) return;
+  gistTimer = setTimeout(async () => { gistTimer = null; if (!gistDirty) return; gistDirty = false; try { await gistFetch('PATCH', { files: { 'marks.json': { content: JSON.stringify(marks.slice(0, 5000)) } } }); gist.last = Date.now(); gist.err = ''; } catch (e) { gist.err = scrub(e.message || String(e)); gistDirty = true; } }, 45000);
+}
+async function gistRestore() {
+  if (!gist.on) return;
+  try {
+    const j = await gistFetch('GET'), f = j.files && j.files['marks.json']; if (!f) return;
+    const txt = f.truncated ? await (await fetch(f.raw_url)).text() : f.content, arr = JSON.parse(txt); if (!Array.isArray(arr)) return;
+    const have = new Map(marks.map(m => [m.id, m])); let add = 0;
+    for (const m of arr) { if (!m || !m.id || !m.sym || (m.side !== 'BUY' && m.side !== 'SELL') || !isFinite(+m.price) || !isFinite(+m.t)) continue; const o = have.get(m.id); if (!o) { marks.push(m); add++; } else if (m.res && !o.res) Object.assign(o, m); }
+    marks = marks.filter((m, i, a) => a.findIndex(x => x.sym === m.sym && x.side === m.side && Math.abs(x.t - m.t) < 90e3) === i);
+    marks.sort((a, b) => b.at - a.at); gist.restored = add; console.log('marks restored from gist:', add); saveMarks();
+  } catch (e) { gist.err = scrub(e.message || String(e)); console.error('gist restore:', gist.err); }
+}
+setTimeout(() => gistRestore().catch(() => {}), 1500);
+
+/* ---- scoring every mark: pips ----
+   Fixed rule, same for every signal: entry = the signal candle's close. Risk R = distance from entry to just beyond the key level (never less than ~0.06% of price).
+   WIN = price travels 1.5R in favour first (+1.5R in pips). LOSS = price travels 1R against first (-1R in pips). If both happen in one candle it counts as a loss.
+   Still undecided after 12 hours = EXPIRED, scored at the last close. 1 pip: gold 0.1, BTC 1, NAS100 1 point. */
+const PIP = { XAUUSD: 0.1, BTCUSD: 1, NAS100: 1 }, RR_WIN = 1.5, MARK_EXPIRE = 12 * 3600e3;
+const pipOf = (sym, d) => d / (PIP[sym] || 1);
+function markPx(m) { const sh = m.sym === 'XAUUSD' && !m.adj && GOLD.off ? GOLD.off : 0; return { price: m.price + sh, level: (m.level || m.price) + sh }; }
+function scoreMark(m, cs) {
+  const { price, level } = markPx(m), buy = m.side === 'BUY';
+  const R = m.risk > 0 ? m.risk : Math.max(Math.abs(price - level) + 0.0003 * price, 0.0006 * price);
+  m.risk = +R.toFixed(4);
+  const stop = buy ? price - R : price + R, tp = buy ? price + RR_WIN * R : price - RR_WIN * R, from = m.t + 60000;
+  let last = null;
+  for (const c of cs) {
+    if (c.t < from) continue; last = c;
+    const sl = buy ? c.l <= stop : c.h >= stop, th = buy ? c.h >= tp : c.l <= tp;
+    if (sl) return { res: 'loss', pips: +(-pipOf(m.sym, R)).toFixed(1), at: c.t + 60000 };
+    if (th) return { res: 'win', pips: +pipOf(m.sym, RR_WIN * R).toFixed(1), at: c.t + 60000 };
+  }
+  if (last && last.t + 60000 - m.t >= MARK_EXPIRE) return { res: 'exp', pips: +pipOf(m.sym, (buy ? last.c - price : price - last.c)).toFixed(1), at: last.t + 60000 };
+  return null;
+}
+async function resolveMarks() {
+  const open = marks.filter(m => !m.res); if (!open.length) return; let changed = 0;
+  for (const sym of MARK_SYMS) {
+    const mine = open.filter(m => m.sym === sym); if (!mine.length || !ACTIVE_MAP[sym]) continue;
+    let m1 = null, m5 = null; try { m1 = (await series(sym, '1m')).slice(0, -1); } catch (e) { continue; }
+    for (const m of mine) {
+      let cs = m1;
+      if (!m1.length || m.t < m1[0].t) { try { m5 = m5 || (await series(sym, '5m')).slice(0, -1); } catch (e) { continue; } if (!m5.length || m.t < m5[0].t - 300e3) { if (Date.now() - m.t > MARK_EXPIRE * 2) { m.res = 'na'; m.pips = 0; m.rat = Date.now(); changed++; } continue; } cs = m5.map(c => ({ t: c.t + 240000, o: c.o, h: c.h, l: c.l, c: c.c })); }
+      const r = scoreMark(m, cs); if (!r) { continue; }
+      m.res = r.res; m.pips = r.pips; m.rat = r.at; changed++;
+      if (!m.backfill && Date.now() - r.at < 20 * 60000) tgSendLogged('VORTEX RESULT ' + (r.res === 'win' ? '✅ ' : r.res === 'loss' ? '❌ ' : '⏱ ') + m.side + ' ' + m.sym + ' ' + (r.pips > 0 ? '+' : '') + r.pips + ' pips').catch(() => {});
+    }
+  }
+  if (changed) saveMarks();
+}
+setInterval(() => resolveMarks().catch(e => console.error('resolve', e.message)), 30000); setTimeout(() => resolveMarks().catch(() => {}), 12000);
+
 async function scanMarks() {
   if (!SIG_ON) return;
   markScan.last = Date.now();
@@ -573,7 +636,7 @@ http.createServer(async (req, res) => {
     if (u.pathname === '/api/quotes') return send(res, 200, { quotes: await quotes(), t: Date.now() });
     if (u.pathname === '/api/marks') {
       const sy = u.searchParams.get('symbol'), lim = Math.min(2000, Math.max(1, parseInt(u.searchParams.get('limit')) || 500));
-      return send(res, 200, { marks: marks.filter(m => !sy || m.sym === sy).slice(0, lim).map(m => (m.sym === 'XAUUSD' && !m.adj && GOLD.off ? Object.assign({}, m, { price: m.price + GOLD.off, level: m.level + GOLD.off }) : m)), gold: { feed: GOLD.pyth && Date.now() - GOLD.pyth < 120000 ? 'pyth' : ACTIVE_MAP.XAUUSD ? ACTIVE_MAP.XAUUSD[0] : null, offset: +GOLD.off.toFixed(2), calibrated: GOLD.t || 0, err: GOLD.err || '' }, on: SIG_ON, t: Date.now(), scan: { on: SIG_ON, everySec: MARK_MS / 1000, syms: MARK_SYMS, last: markScan.last, err: markScan.err } });
+      return send(res, 200, { marks: marks.filter(m => !sy || m.sym === sy).slice(0, lim).map(m => (m.sym === 'XAUUSD' && !m.adj && GOLD.off ? Object.assign({}, m, { price: m.price + GOLD.off, level: m.level + GOLD.off }) : m)), gold: { feed: GOLD.pyth && Date.now() - GOLD.pyth < 120000 ? 'pyth' : ACTIVE_MAP.XAUUSD ? ACTIVE_MAP.XAUUSD[0] : null, offset: +GOLD.off.toFixed(2), calibrated: GOLD.t || 0, err: GOLD.err || '' }, on: SIG_ON, t: Date.now(), backup: { on: gist.on, last: gist.last, err: gist.err, restored: gist.restored }, pip: PIP, scan: { on: SIG_ON, everySec: MARK_MS / 1000, syms: MARK_SYMS, last: markScan.last, err: markScan.err } });
     }
     if (u.pathname === '/api/signals') {
       const lim = Math.min(20000, Math.max(1, parseInt(u.searchParams.get('limit')) || 5000));
