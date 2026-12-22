@@ -40,11 +40,11 @@ const TD_FALLBACK = { XAUUSD: 'XAU/USD' };
 let MAP = DEFAULT_MAP;
 try { if (process.env.SYMBOL_MAP) MAP = JSON.parse(process.env.SYMBOL_MAP); } catch (e) { console.error('SYMBOL_MAP is not valid JSON, using defaults'); }
 const enabled = ([, [p]]) => (p === 'binance' && USE_BINANCE) || (p === 'twelve' && !!TD_KEY) || (p === 'oanda' && !!OANDA_TOKEN);
-const ACTIVE_MAP = Object.fromEntries(Object.entries(MAP).filter(enabled));
+const ACTIVE_MAP = Object.fromEntries(Object.entries(MAP).filter(enabled).filter(([k]) => k === 'XAUUSD')); // gold only
 const IV = { '1m': ['1m', '1min'], '5m': ['5m', '5min'], '15m': ['15m', '15min'], '30m': ['30m', '30min'], '1H': ['1h', '1h'], '4H': ['4h', '4h'], '1D': ['1d', '1day'] };
 const TD_TTL = { '1m': 30e3, '5m': 75e3, '15m': 120e3, '30m': 180e3, '1H': 300e3, '4H': 900e3, '1D': 3600e3 };
 /* the scanner only trades these pairs; their Twelve Data requests jump the queue */
-const FOCUS = (process.env.SIGNAL_SYMBOLS || 'XAUUSD,NAS100').split(',').map(x => x.trim().toUpperCase()).filter(Boolean);
+const FOCUS = ['XAUUSD'];
 const scrub = s => String(s).split(TD_KEY || '\u0000').join('***').split(OANDA_TOKEN || '\u0000').join('***');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -377,7 +377,7 @@ const MARKS_FILE = process.env.MARKS_FILE || path.join(__dirname, 'data', 'marks
 let marks = [];
 try { const j = JSON.parse(fs.readFileSync(MARKS_FILE, 'utf8')); if (Array.isArray(j)) marks = j.filter(m => m && m.id && m.sym && (m.side === 'BUY' || m.side === 'SELL') && isFinite(+m.price) && isFinite(+m.t)); } catch (e) { /* none yet */ }
 function saveMarks() { try { fs.mkdirSync(path.dirname(MARKS_FILE), { recursive: true }); const tmp = MARKS_FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(marks.slice(0, 5000))); fs.renameSync(tmp, MARKS_FILE); } catch (e) { console.error('marks save failed:', e.message); } try { gistPush(); } catch (e) { /* later */ } }
-const MARK_SYMS = (process.env.MARK_SYMBOLS || 'XAUUSD,NAS100,BTCUSD').split(',').map(x => x.trim().toUpperCase()).filter(Boolean);
+const MARK_SYMS = ['XAUUSD'];
 const MARK_GAP = Math.max(5, +process.env.MARK_COOLDOWN_MIN || 20) * 60000;
 const lastSeen = {}; const markScan = { last: 0, err: '', info: {} }; const BOOT_AT = Date.now();
 function markText(m) { return 'VORTEX ' + (m.side === 'BUY' ? '🟢 BUY ' : '🔴 SELL ') + m.sym + '\nPrice: ' + fp(m.price) + '\nKey level: ' + fp(m.level) + ' (' + m.ktf + ', turned ' + m.touches + 'x)' + (m.big ? '\nBIG REVERSAL' : '') + '\nReal time, 1m close. Analysis only.'; }
