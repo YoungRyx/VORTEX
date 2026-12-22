@@ -381,6 +381,20 @@ const MARK_SYMS = ['XAUUSD'];
 const MARK_GAP = Math.max(5, +process.env.MARK_COOLDOWN_MIN || 20) * 60000;
 const lastSeen = {}; const markScan = { last: 0, err: '', info: {} }; const BOOT_AT = Date.now();
 function markText(m) { return 'VORTEX ' + (m.side === 'BUY' ? '🟢 BUY ' : '🔴 SELL ') + m.sym + '\nPrice: ' + fp(m.price) + '\nKey level: ' + fp(m.level) + ' (' + m.ktf + ', turned ' + m.touches + 'x)' + (m.big ? '\nBIG REVERSAL' : '') + '\nReal time, 1m close. Analysis only.'; }
+/* ---- trades the owner took, entered by hand in the admin panel ---- */
+const TRADES_FILE = process.env.TRADES_FILE || path.join(__dirname, 'data', 'trades.json');
+let trades = [];
+try { const j = JSON.parse(fs.readFileSync(TRADES_FILE, 'utf8')); if (Array.isArray(j)) trades = j; } catch (e) { /* none yet */ }
+function saveTrades() { trades.sort((a, b) => b.t - a.t); try { fs.mkdirSync(path.dirname(TRADES_FILE), { recursive: true }); fs.writeFileSync(TRADES_FILE + '.tmp', JSON.stringify(trades)); fs.renameSync(TRADES_FILE + '.tmp', TRADES_FILE); } catch (e) { console.error('trades save failed:', e.message); } gistPush(); }
+/* returns the cleaned trade, or a string saying what is wrong */
+function cleanTrade(b) {
+  const t = +b.t, pips = Math.abs(+b.pips), entry = +b.entry;
+  if (!(t > 0) || t > Date.now() + 300000) return 'enter the date and time of the trade (not in the future)';
+  if (b.side !== 'BUY' && b.side !== 'SELL') return 'choose BUY or SELL';
+  if (!['win', 'loss', 'be'].includes(b.res)) return 'choose win, loss or breakeven';
+  if (b.res !== 'be' && !(pips > 0 && pips < 100000)) return 'enter the pips';
+  return { t, side: b.side, res: b.res, pips: b.res === 'be' ? 0 : +(b.res === 'loss' ? -pips : pips).toFixed(1), entry: entry > 0 ? entry : 0, note: String(b.note || '').slice(0, 160) };
+}
 /* ---- backup: Render's free disk is wiped on every deploy, so the record is also mirrored to a private GitHub Gist (set GITHUB_TOKEN with the "gist" scope + MARKS_GIST_ID) and restored on start ---- */
 const GH_TOKEN = process.env.GITHUB_TOKEN || process.env.MARKS_GIST_TOKEN || '', GIST_ID = process.env.MARKS_GIST_ID || '';
 const gist = { on: !!(GH_TOKEN && GIST_ID), last: 0, err: '', restored: 0 }; let gistTimer = null, gistDirty = false;
@@ -389,19 +403,22 @@ async function gistFetch(method, body) {
   try { const r = await fetch('https://api.github.com/gists/' + GIST_ID, { method, headers: { Authorization: 'Bearer ' + GH_TOKEN, Accept: 'application/vnd.github+json', 'User-Agent': 'vortex', 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: ac.signal }); if (!r.ok) throw new Error('GitHub HTTP ' + r.status); return await r.json(); } finally { clearTimeout(t); }
 }
 function gistPush() {
-  if (!gist.on) return; gistDirty = true; if (gistTimer) return;
-  gistTimer = setTimeout(async () => { gistTimer = null; if (!gistDirty) return; gistDirty = false; try { await gistFetch('PATCH', { files: { 'marks.json': { content: JSON.stringify(marks.slice(0, 5000)) } } }); gist.last = Date.now(); gist.err = ''; } catch (e) { gist.err = scrub(e.message || String(e)); gistDirty = true; } }, 45000);
+  if (!gist.on) return; gistDirty = true; if (gistTimer || !gist.ready) return;
+  gistTimer = setTimeout(async () => { gistTimer = null; if (!gistDirty) return; gistDirty = false; try { await gistFetch('PATCH', { files: { 'marks.json': { content: JSON.stringify(marks.slice(0, 5000)) }, 'trades.json': { content: JSON.stringify(trades) } } }); gist.last = Date.now(); gist.err = ''; } catch (e) { gist.err = scrub(e.message || String(e)); gistDirty = true; } }, 45000);
 }
 async function gistRestore() {
   if (!gist.on) return;
   try {
-    const j = await gistFetch('GET'), f = j.files && j.files['marks.json']; if (!f) return;
+    const j = await gistFetch('GET'), files = j.files || {}, tf = files['trades.json'], f = files['marks.json'];
+    if (tf) { const all = JSON.parse(tf.truncated ? await (await fetch(tf.raw_url)).text() : tf.content); if (Array.isArray(all)) { const ids = new Set(trades.map(x => x.id)); trades.push(...all.filter(x => x && x.id && !ids.has(x.id))); } }
+    gist.ready = true; saveTrades();
+    if (!f) return;
     const txt = f.truncated ? await (await fetch(f.raw_url)).text() : f.content, arr = JSON.parse(txt); if (!Array.isArray(arr)) return;
     const have = new Map(marks.map(m => [m.id, m])); let add = 0;
     for (const m of arr) { if (!m || !m.id || !m.sym || (m.side !== 'BUY' && m.side !== 'SELL') || !isFinite(+m.price) || !isFinite(+m.t)) continue; const o = have.get(m.id); if (!o) { marks.push(m); add++; } else if (m.res && !o.res) Object.assign(o, m); }
     marks = marks.filter((m, i, a) => a.findIndex(x => x.sym === m.sym && x.side === m.side && Math.abs(x.t - m.t) < 90e3) === i);
     marks.sort((a, b) => b.at - a.at); gist.restored = add; console.log('marks restored from gist:', add); saveMarks();
-  } catch (e) { gist.err = scrub(e.message || String(e)); console.error('gist restore:', gist.err); }
+  } catch (e) { gist.err = scrub(e.message || String(e)); console.error('gist restore:', gist.err); if (!gist.ready) setTimeout(() => gistRestore().catch(() => {}), 60000); }
 }
 setTimeout(() => gistRestore().catch(() => {}), 1500);
 
@@ -550,8 +567,8 @@ http.createServer(async (req, res) => {
       const site = req.headers['sec-fetch-site'];
       if (req.method !== 'GET' && site && site !== 'same-origin' && site !== 'none') return send(res, 403, { error: 'cross-site request blocked' });
       /* public read-only site: pages + market data + signal history are open (SATURN_PUBLIC=0 locks everything); scan, alerts, Telegram and admin stay behind the password */
-      const open = PASS && process.env.SATURN_PUBLIC !== '0' && req.method === 'GET' && (!u.pathname.startsWith('/api/') || ['/api/health', '/api/quotes', '/api/candles', '/api/signals', '/api/marks', '/api/payment'].includes(u.pathname));
-      const payOpen = PASS && process.env.SATURN_PUBLIC !== '0' && (u.pathname === '/api/payment/claim' || u.pathname === '/api/payment' || u.pathname === '/api/payment/claims' || u.pathname === '/api/payment/claims/mark' || u.pathname === '/api/admin/login');
+      const open = PASS && process.env.SATURN_PUBLIC !== '0' && req.method === 'GET' && (!u.pathname.startsWith('/api/') || ['/api/health', '/api/quotes', '/api/candles', '/api/signals', '/api/marks', '/api/payment', '/api/trades'].includes(u.pathname));
+      const payOpen = PASS && process.env.SATURN_PUBLIC !== '0' && (u.pathname === '/api/payment/claim' || u.pathname === '/api/payment' || u.pathname === '/api/payment/claims' || u.pathname === '/api/payment/claims/mark' || u.pathname === '/api/admin/login' || u.pathname === '/api/trades' || u.pathname === '/api/trades/delete');
       if (!open && !payOpen && !authed(req)) { if (!PASS) return send(res, 403, { error: 'open this on http://localhost, or set SATURN_PASS' }); res.setHeader('WWW-Authenticate', 'Basic realm="VORTEX"'); return send(res, 401, { error: 'password required' }); }
     }
     if (req.method === 'POST' && u.pathname === '/api/admin/login') {
@@ -565,6 +582,17 @@ http.createServer(async (req, res) => {
       const good = eq(String(b.user || '').trim().toLowerCase(), AU.trim().toLowerCase()) & eq(b.pass || '', AP);
       if (!good) { st.n++; if (st.n >= 5) { st.until = Date.now() + 60000; st.n = 0; } admTry.set(ip, st); return send(res, 401, { ok: false, error: 'Invalid username or password.' }); }
       admTry.delete(ip); const tok = require('crypto').randomBytes(24).toString('hex'); ADM.set(tok, Date.now() + 8 * 36e5); return send(res, 200, { ok: true, token: tok });
+    }
+    if (u.pathname === '/api/trades' && req.method === 'GET') return send(res, 200, { trades, backup: { on: gist.on && !!gist.ready, err: gist.err } });
+    if ((u.pathname === '/api/trades' || u.pathname === '/api/trades/delete') && req.method === 'POST') {
+      if (!admOk(req)) return send(res, 401, { error: 'admin sign-in required' });
+      let b; try { b = JSON.parse(await readBody(req, 2048) || '{}'); } catch (e) { return send(res, e.code || 400, { error: e.message }); }
+      const old = b.id && trades.find(x => x.id === b.id);
+      if (b.id && !old) return send(res, 404, { error: 'trade not found' });
+      if (u.pathname.endsWith('/delete')) { if (!old) return send(res, 400, { error: 'id required' }); trades = trades.filter(x => x !== old); saveTrades(); return send(res, 200, { ok: true }); }
+      const c = cleanTrade(b); if (typeof c === 'string') return send(res, 400, { error: c });
+      if (old) Object.assign(old, c, { edited: Date.now() }); else trades.push(Object.assign({ id: require('crypto').randomBytes(6).toString('hex'), added: Date.now() }, c));
+      saveTrades(); return send(res, 200, { ok: true });
     }
     if (u.pathname === '/api/payment' && req.method === 'GET') return send(res, 200, { methods: PAY.methods, plans: PAY.plans });
     if (u.pathname === '/api/payment' && req.method === 'POST') {
