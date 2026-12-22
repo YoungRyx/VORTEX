@@ -428,7 +428,7 @@ async function resolveMarks() {
   const open = marks.filter(m => !m.res); if (!open.length) return; let changed = 0;
   for (const sym of MARK_SYMS) {
     const mine = open.filter(m => m.sym === sym); if (!mine.length || !ACTIVE_MAP[sym]) continue;
-    let m1 = null, m5 = null; try { m1 = (await series(sym, '1m')).slice(0, -1); } catch (e) { continue; }
+    let m1 = null, m5 = null; try { m1 = (await series(sym, '1m')).slice(0, -1); if (hist1m[sym]) m1 = mergeCs(hist1m[sym], m1); } catch (e) { continue; }
     for (const m of mine) {
       let cs = m1;
       if (!m1.length || m.t < m1[0].t) { try { m5 = m5 || (await series(sym, '5m')).slice(0, -1); } catch (e) { continue; } if (!m5.length || m.t < m5[0].t - 300e3) { if (Date.now() - m.t > MARK_EXPIRE * 2) { m.res = 'na'; m.pips = 0; m.rat = Date.now(); changed++; } continue; } cs = m5.map(c => ({ t: c.t + 240000, o: c.o, h: c.h, l: c.l, c: c.c })); }
@@ -440,6 +440,32 @@ async function resolveMarks() {
   if (changed) saveMarks();
 }
 setInterval(() => resolveMarks().catch(e => console.error('resolve', e.message)), 30000); setTimeout(() => resolveMarks().catch(() => {}), 12000);
+
+/* ---- longer 1m history (for rebuilding the record after a deploy wiped it). MARK_HISTORY_DAYS default 7. ---- */
+const HIST_DAYS = Math.min(14, Math.max(1, +process.env.MARK_HISTORY_DAYS || 7)), hist1m = {};
+async function histCandles(sym) {
+  const to = Date.now(), from = to - HIST_DAYS * 864e5, out = [];
+  try {
+    if (sym === 'XAUUSD' && PYTH_ON) {
+      for (let a = from; a < to; a += 2 * 864e5) {
+        const j = await getJSON(`${PYTH}/v1/shims/tradingview/history?symbol=${encodeURIComponent('Metal.XAU/USD')}&resolution=1&from=${Math.floor(a / 1000)}&to=${Math.floor(Math.min(to, a + 2 * 864e5) / 1000)}`);
+        if (j && j.s === 'ok' && Array.isArray(j.t)) j.t.forEach((t, i) => out.push({ t: t * 1000, o: +j.o[i], h: +j.h[i], l: +j.l[i], c: +j.c[i], v: 0 }));
+      }
+      if (out.length > 200) return clean(out);
+      out.length = 0;
+    }
+    if (ACTIVE_MAP[sym] && ACTIVE_MAP[sym][0] === 'binance') {
+      const bs = sym === 'XAUUSD' ? ACTIVE_MAP.XAUUSD[1] : ACTIVE_MAP[sym][1];
+      for (let a = from; a < to; a += 1000 * 60000) {
+        const j = await getJSON(`${BINANCE}/api/v3/klines?symbol=${encodeURIComponent(bs)}&interval=1m&limit=1000&startTime=${a}&endTime=${Math.min(to, a + 1000 * 60000)}`);
+        if (Array.isArray(j)) j.forEach(k => out.push({ t: +k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] }));
+      }
+      return sym === 'XAUUSD' ? goldAdj(clean(out)) : clean(out);
+    }
+  } catch (e) { console.error('history', sym, scrub(e.message || String(e))); }
+  return clean(out);
+}
+const mergeCs = (a, b) => { const m = new Map(); for (const c of a) m.set(c.t, c); for (const c of b) m.set(c.t, c); return [...m.values()].sort((x, y) => x.t - y.t); };
 
 async function scanMarks() {
   if (!SIG_ON) return;
@@ -458,13 +484,14 @@ async function scanMarks() {
         /* after a restart/redeploy: rebuild the recent marks from the same rule so nothing disappears. Rule is non-repainting, so this equals what fired live. No Telegram for these. */
         try {
           const bs = []; for (const [tf, ms] of [['1H', 3600e3], ['4H', 14400e3], ['1D', 86400e3]]) bs.push({ tf, ms, cs: (await series(sym, tf)).slice(0, -1) });
-          const sg0 = Engine.signals(m1.slice(0, -1), bs, { gap: Math.round(MARK_GAP / 60000), relevel: 60 });
+          const long = mergeCs(await histCandles(sym), m1.slice(0, -1)); hist1m[sym] = long;
+          const sg0 = Engine.signals(long, bs, { gap: Math.round(MARK_GAP / 60000), relevel: 60 });
           let add = 0;
           for (const q of sg0) {
-            if (q.t < Date.now() - 36 * 3600e3 || marks.some(m => m.sym === sym && Math.abs(m.t - q.t) < 90e3 && m.side === q.side)) continue;
+            if (q.t < Date.now() - HIST_DAYS * 864e5 || marks.some(m => m.sym === sym && Math.abs(m.t - q.t) < 90e3 && m.side === q.side)) continue;
             marks.push({ id: 'B' + q.t.toString(36) + sym.slice(0, 2), sym, side: q.side, price: q.price, t: q.t, at: q.t + 60000, adj: GOLD.t > 0 || sym !== 'XAUUSD', tf: '1m', level: q.level, ktf: q.ktf, touches: q.touches, score: q.score, big: q.big, backfill: true }); add++;
           }
-          if (add) { marks.sort((a, b) => b.at - a.at); saveMarks(); console.log('marks rebuilt', sym, add); }
+          if (add) { marks.sort((a, b) => b.at - a.at); saveMarks(); console.log('marks rebuilt', sym, add, 'from', long.length, '1m candles'); resolveMarks().catch(() => {}); }
         } catch (e) { console.error('marks rebuild', sym, e.message); }
         continue;
       }
