@@ -407,26 +407,30 @@ setTimeout(() => gistRestore().catch(() => {}), 1500);
 
 /* ---- scoring every mark: pips ----
    Fixed rule, same for every signal: entry = the signal candle's close. Risk R = distance from entry to just beyond the key level (never less than ~0.06% of price).
-   WIN = price travels 1.5R in favour first (+1.5R in pips). LOSS = price travels 1R against first (-1R in pips). If both happen in one candle it counts as a loss.
+   WIN = price travels 1.5R in favour first (+1.5R in pips). LOSS = price travels 1R against first (-1R in pips). Once price has travelled 0.75R in favour the stop moves to the entry: if price then comes back to the entry the result is BE (breakeven, 0 pips). If stop and target are both inside one candle it counts as a loss.
    Still undecided after 12 hours = EXPIRED, scored at the last close. 1 pip: gold 0.1, BTC 1, NAS100 1 point. */
-const PIP = { XAUUSD: 0.1, BTCUSD: 1, NAS100: 1 }, RR_WIN = 1.5, MARK_EXPIRE = 12 * 3600e3;
+const PIP = { XAUUSD: 0.1, BTCUSD: 1, NAS100: 1 }, RR_WIN = 1.5, BE_AT = 0.75, RULE_VER = 2, MARK_EXPIRE = 12 * 3600e3;
 const pipOf = (sym, d) => d / (PIP[sym] || 1);
 function markPx(m) { const sh = m.sym === 'XAUUSD' && !m.adj && GOLD.off ? GOLD.off : 0; return { price: m.price + sh, level: (m.level || m.price) + sh }; }
 function scoreMark(m, cs) {
   const { price, level } = markPx(m), buy = m.side === 'BUY';
   const R = m.risk > 0 ? m.risk : Math.max(Math.abs(price - level) + 0.0003 * price, 0.0006 * price);
   m.risk = +R.toFixed(4);
-  const stop = buy ? price - R : price + R, tp = buy ? price + RR_WIN * R : price - RR_WIN * R, from = m.t + 60000;
-  let last = null;
+  let stop = buy ? price - R : price + R; const tp = buy ? price + RR_WIN * R : price - RR_WIN * R, be = buy ? price + BE_AT * R : price - BE_AT * R, from = m.t + 60000;
+  let last = null, moved = false;
   for (const c of cs) {
     if (c.t < from) continue; last = c;
     const sl = buy ? c.l <= stop : c.h >= stop, th = buy ? c.h >= tp : c.l <= tp;
-    if (sl) return { res: 'loss', pips: +(-pipOf(m.sym, R)).toFixed(1), at: c.t + 60000 };
+    if (sl) return moved ? { res: 'be', pips: 0, at: c.t + 60000 } : { res: 'loss', pips: +(-pipOf(m.sym, R)).toFixed(1), at: c.t + 60000 };
     if (th) return { res: 'win', pips: +pipOf(m.sym, RR_WIN * R).toFixed(1), at: c.t + 60000 };
+    if (!moved && (buy ? c.h >= be : c.l <= be)) { moved = true; stop = price; }
   }
   if (last && last.t + 60000 - m.t >= MARK_EXPIRE) return { res: 'exp', pips: +pipOf(m.sym, (buy ? last.c - price : price - last.c)).toFixed(1), at: last.t + 60000 };
   return null;
 }
+/* the scoring rule changed (breakeven added): re-score every saved signal once from its price candles; if the candles are no longer available the old result stays */
+let rescored = 0; for (const m of marks) if (m.ver !== RULE_VER) { if (m.res && m.res !== 'na') m.old = { res: m.res, pips: m.pips, rat: m.rat }; delete m.res; delete m.pips; delete m.rat; rescored++; }
+if (rescored) console.log('re-scoring', rescored, 'saved signals with the breakeven rule');
 async function resolveMarks() {
   const open = marks.filter(m => !m.res); if (!open.length) return; let changed = 0;
   for (const sym of MARK_SYMS) {
@@ -434,10 +438,10 @@ async function resolveMarks() {
     let m1 = null, m5 = null; try { m1 = (await series(sym, '1m')).slice(0, -1); if (hist1m[sym]) m1 = mergeCs(hist1m[sym], m1); } catch (e) { continue; }
     for (const m of mine) {
       let cs = m1;
-      if (!m1.length || m.t < m1[0].t) { try { m5 = m5 || (await series(sym, '5m')).slice(0, -1); } catch (e) { continue; } if (!m5.length || m.t < m5[0].t - 300e3) { if (Date.now() - m.t > MARK_EXPIRE * 2) { m.res = 'na'; m.pips = 0; m.rat = Date.now(); changed++; } continue; } cs = m5.map(c => ({ t: c.t + 240000, o: c.o, h: c.h, l: c.l, c: c.c })); }
+      if (!m1.length || m.t < m1[0].t) { try { m5 = m5 || (await series(sym, '5m')).slice(0, -1); } catch (e) { continue; } if (!m5.length || m.t < m5[0].t - 300e3) { if (Date.now() - m.t > MARK_EXPIRE * 2) { if (m.old) { m.res = m.old.res; m.pips = m.old.pips; m.rat = m.old.rat; } else { m.res = 'na'; m.pips = 0; m.rat = Date.now(); } m.ver = RULE_VER; changed++; } continue; } cs = m5.map(c => ({ t: c.t + 240000, o: c.o, h: c.h, l: c.l, c: c.c })); }
       const r = scoreMark(m, cs); if (!r) { continue; }
-      m.res = r.res; m.pips = r.pips; m.rat = r.at; changed++;
-      if (!m.backfill && Date.now() - r.at < 20 * 60000) tgSendLogged('VORTEX RESULT ' + (r.res === 'win' ? '✅ ' : r.res === 'loss' ? '❌ ' : '⏱ ') + m.side + ' ' + m.sym + ' ' + (r.pips > 0 ? '+' : '') + r.pips + ' pips').catch(() => {});
+      m.res = r.res; m.pips = r.pips; m.rat = r.at; m.ver = RULE_VER; delete m.old; changed++;
+      if (!m.backfill && Date.now() - r.at < 20 * 60000) tgSendLogged('VORTEX RESULT ' + (r.res === 'win' ? '✅ ' : r.res === 'loss' ? '❌ ' : r.res === 'be' ? '➖ BREAKEVEN ' : '⏱ ') + m.side + ' ' + m.sym + (r.res === 'be' ? '' : ' ' + (r.pips > 0 ? '+' : '') + r.pips + ' pips')).catch(() => {});
     }
   }
   if (changed) saveMarks();
