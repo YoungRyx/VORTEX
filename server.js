@@ -376,7 +376,7 @@ try { const j = JSON.parse(fs.readFileSync(MARKS_FILE, 'utf8')); if (Array.isArr
 function saveMarks() { try { fs.mkdirSync(path.dirname(MARKS_FILE), { recursive: true }); const tmp = MARKS_FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(marks.slice(0, 5000))); fs.renameSync(tmp, MARKS_FILE); } catch (e) { console.error('marks save failed:', e.message); } try { gistPush(); } catch (e) { /* later */ } }
 const MARK_SYMS = (process.env.MARK_SYMBOLS || 'XAUUSD,NAS100,BTCUSD').split(',').map(x => x.trim().toUpperCase()).filter(Boolean);
 const MARK_GAP = Math.max(5, +process.env.MARK_COOLDOWN_MIN || 20) * 60000;
-const lastSeen = {}; const markScan = { last: 0, err: '' };
+const lastSeen = {}; const markScan = { last: 0, err: '', info: {} }; const BOOT_AT = Date.now();
 function markText(m) { return 'VORTEX ' + (m.side === 'BUY' ? '🟢 BUY ' : '🔴 SELL ') + m.sym + '\nPrice: ' + fp(m.price) + '\nKey level: ' + fp(m.level) + ' (' + m.ktf + ', turned ' + m.touches + 'x)' + (m.big ? '\nBIG REVERSAL' : '') + '\nReal time, 1m close. Analysis only.'; }
 /* ---- backup: Render's free disk is wiped on every deploy, so the record is also mirrored to a private GitHub Gist (set GITHUB_TOKEN with the "gist" scope + MARKS_GIST_ID) and restored on start ---- */
 const GH_TOKEN = process.env.GITHUB_TOKEN || process.env.MARKS_GIST_TOKEN || '', GIST_ID = process.env.MARKS_GIST_ID || '';
@@ -474,17 +474,18 @@ async function scanMarks() {
     if (!ACTIVE_MAP[sym]) continue;
     try {
       const crypto = ACTIVE_MAP[sym][0] === 'binance';
-      if (sym === 'XAUUSD' && crypto && TD_KEY && process.env.GOLD_CALIBRATE !== '0' && !process.env.GOLD_OFFSET && !GOLD.t && fxOpenNow()) continue;   // wait for the first spot calibration
-      if (!crypto && !(tdProxy(ACTIVE_MAP[sym][1]) ? usOpenNow() : fxOpenNow())) continue;
-      const m1 = await series(sym, '1m'); if (!m1 || m1.length < 40) continue;
+      if (!crypto && !(tdProxy(ACTIVE_MAP[sym][1]) ? usOpenNow() : fxOpenNow())) { markScan.info[sym] = 'market closed'; continue; }
+      const m1 = await series(sym, '1m'); if (!m1 || m1.length < 40) { markScan.info[sym] = 'no candles'; continue; }
+      /* gold: wait up to 3 minutes after a start for the spot feed / calibration, then go on regardless so the scan can never stall */
+      if (sym === 'XAUUSD' && crypto && !(GOLD.pyth && Date.now() - GOLD.pyth < 120000) && TD_KEY && process.env.GOLD_CALIBRATE !== '0' && !process.env.GOLD_OFFSET && !GOLD.t && fxOpenNow() && Date.now() - BOOT_AT < 180000) { markScan.info[sym] = 'waiting for gold calibration'; continue; }
       const lastClosed = m1[m1.length - 2];                       // the newest candle that has finished
-      if (!crypto && Date.now() - lastClosed.t > 6 * 60000) continue;   // stale feed: never signal on old data
+      if (!crypto && Date.now() - lastClosed.t > 6 * 60000) { markScan.info[sym] = 'stale feed'; continue; }   // stale feed: never signal on old data
       if (lastSeen[sym] === undefined) {
         lastSeen[sym] = lastClosed.t;
         /* after a restart/redeploy: rebuild the recent marks from the same rule so nothing disappears. Rule is non-repainting, so this equals what fired live. No Telegram for these. */
         try {
           const bs = []; for (const [tf, ms] of [['1H', 3600e3], ['4H', 14400e3], ['1D', 86400e3]]) bs.push({ tf, ms, cs: (await series(sym, tf)).slice(0, -1) });
-          const long = mergeCs(await histCandles(sym), m1.slice(0, -1)); hist1m[sym] = long;
+          const long = mergeCs(await histCandles(sym), m1.slice(0, -1)); hist1m[sym] = long; markScan.info[sym] = 'rebuilt from ' + long.length + ' 1m candles (' + (long.length ? new Date(long[0].t).toISOString().slice(0, 10) : '-') + ' →), feed ' + (sym === 'XAUUSD' ? (GOLD.pyth ? 'pyth' : 'paxg') : ACTIVE_MAP[sym][0]);
           const sg0 = Engine.signals(long, bs, { gap: Math.round(MARK_GAP / 60000), relevel: 60 });
           let add = 0;
           for (const q of sg0) {
@@ -492,7 +493,7 @@ async function scanMarks() {
             marks.push({ id: 'B' + q.t.toString(36) + sym.slice(0, 2), sym, side: q.side, price: q.price, t: q.t, at: q.t + 60000, adj: GOLD.t > 0 || sym !== 'XAUUSD', tf: '1m', level: q.level, ktf: q.ktf, touches: q.touches, score: q.score, big: q.big, backfill: true }); add++;
           }
           if (add) { marks.sort((a, b) => b.at - a.at); saveMarks(); console.log('marks rebuilt', sym, add, 'from', long.length, '1m candles'); resolveMarks().catch(() => {}); }
-        } catch (e) { console.error('marks rebuild', sym, e.message); }
+        } catch (e) { markScan.info[sym] = 'rebuild error: ' + scrub(e.message || String(e)); console.error('marks rebuild', sym, e.message); }
         continue;
       }
       const fresh = m1.slice(0, -1).filter(c => c.t > lastSeen[sym] && Date.now() - c.t < 4 * 60000);
@@ -510,7 +511,7 @@ async function scanMarks() {
         tgSendLogged(markText(m)).catch(() => {});
         console.log('MARK', side, sym, q.price, 'level', q.level, q.ktf);
       }
-    } catch (e) { markScan.err = scrub(e.message || String(e)); console.error('mark scan', sym, markScan.err); }
+    } catch (e) { markScan.err = scrub(e.message || String(e)); markScan.info[sym] = 'error: ' + markScan.err; console.error('mark scan', sym, markScan.err); }
   }
 }
 const MARK_MS = Math.max(15, +process.env.MARK_SCAN_SEC || 20) * 1000;
@@ -663,7 +664,7 @@ http.createServer(async (req, res) => {
     if (u.pathname === '/api/quotes') return send(res, 200, { quotes: await quotes(), t: Date.now() });
     if (u.pathname === '/api/marks') {
       const sy = u.searchParams.get('symbol'), lim = Math.min(2000, Math.max(1, parseInt(u.searchParams.get('limit')) || 500));
-      return send(res, 200, { marks: marks.filter(m => !sy || m.sym === sy).slice(0, lim).map(m => (m.sym === 'XAUUSD' && !m.adj && GOLD.off ? Object.assign({}, m, { price: m.price + GOLD.off, level: m.level + GOLD.off }) : m)), gold: { feed: GOLD.pyth && Date.now() - GOLD.pyth < 120000 ? 'pyth' : ACTIVE_MAP.XAUUSD ? ACTIVE_MAP.XAUUSD[0] : null, offset: +GOLD.off.toFixed(2), calibrated: GOLD.t || 0, err: GOLD.err || '' }, on: SIG_ON, t: Date.now(), backup: { on: gist.on, last: gist.last, err: gist.err, restored: gist.restored }, pip: PIP, scan: { on: SIG_ON, everySec: MARK_MS / 1000, syms: MARK_SYMS, last: markScan.last, err: markScan.err } });
+      return send(res, 200, { marks: marks.filter(m => !sy || m.sym === sy).slice(0, lim).map(m => (m.sym === 'XAUUSD' && !m.adj && GOLD.off ? Object.assign({}, m, { price: m.price + GOLD.off, level: m.level + GOLD.off }) : m)), gold: { feed: GOLD.pyth && Date.now() - GOLD.pyth < 120000 ? 'pyth' : ACTIVE_MAP.XAUUSD ? ACTIVE_MAP.XAUUSD[0] : null, offset: +GOLD.off.toFixed(2), calibrated: GOLD.t || 0, err: GOLD.err || '' }, on: SIG_ON, t: Date.now(), backup: { on: gist.on, last: gist.last, err: gist.err, restored: gist.restored }, pip: PIP, scan: { on: SIG_ON, everySec: MARK_MS / 1000, syms: MARK_SYMS, last: markScan.last, err: markScan.err, info: markScan.info } });
     }
     if (u.pathname === '/api/signals') {
       const lim = Math.min(20000, Math.max(1, parseInt(u.searchParams.get('limit')) || 5000));
