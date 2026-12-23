@@ -421,6 +421,11 @@ function cleanTrade(b) {
   if (b.res !== 'be' && !(pips > 0 && pips < 100000)) return 'enter the pips';
   return { t, side: b.side, res: b.res, pips: b.res === 'be' ? 0 : +(b.res === 'loss' ? -pips : pips).toFixed(1), entry: entry > 0 ? entry : 0, note: String(b.note || '').slice(0, 160) };
 }
+/* ---- levels the owner posts ahead of time. The server stamps the posting time; a posted batch cannot be edited, only removed. ---- */
+const LEVELS_FILE = process.env.LEVELS_FILE || path.join(__dirname, 'data', 'levels.json');
+let levels = [];
+try { const j = JSON.parse(fs.readFileSync(LEVELS_FILE, 'utf8')); if (Array.isArray(j)) levels = j; } catch (e) { /* none yet */ }
+function saveLevels() { levels.sort((a, b) => b.at - a.at); levels = levels.slice(0, 200); try { fs.mkdirSync(path.dirname(LEVELS_FILE), { recursive: true }); fs.writeFileSync(LEVELS_FILE + '.tmp', JSON.stringify(levels)); fs.renameSync(LEVELS_FILE + '.tmp', LEVELS_FILE); } catch (e) { console.error('levels save failed:', e.message); } gistPush(); }
 /* ---- backup: Render's free disk is wiped on every deploy, so the record is also mirrored to a private GitHub Gist (set GITHUB_TOKEN with the "gist" scope + MARKS_GIST_ID) and restored on start ---- */
 const GH_TOKEN = process.env.GITHUB_TOKEN || process.env.MARKS_GIST_TOKEN || '', GIST_ID = process.env.MARKS_GIST_ID || '';
 const gist = { on: !!(GH_TOKEN && GIST_ID), last: 0, err: '', restored: 0 }; let gistTimer = null, gistDirty = false;
@@ -430,14 +435,16 @@ async function gistFetch(method, body) {
 }
 function gistPush() {
   if (!gist.on) return; gistDirty = true; if (gistTimer || !gist.ready) return;
-  gistTimer = setTimeout(async () => { gistTimer = null; if (!gistDirty) return; gistDirty = false; try { await gistFetch('PATCH', { files: { 'marks.json': { content: JSON.stringify(marks.slice(0, 5000)) }, 'trades.json': { content: JSON.stringify(trades) } } }); gist.last = Date.now(); gist.err = ''; } catch (e) { gist.err = scrub(e.message || String(e)); gistDirty = true; } }, 45000);
+  gistTimer = setTimeout(async () => { gistTimer = null; if (!gistDirty) return; gistDirty = false; try { await gistFetch('PATCH', { files: { 'marks.json': { content: JSON.stringify(marks.slice(0, 5000)) }, 'trades.json': { content: JSON.stringify(trades) }, 'levels.json': { content: JSON.stringify(levels) } } }); gist.last = Date.now(); gist.err = ''; } catch (e) { gist.err = scrub(e.message || String(e)); gistDirty = true; } }, 45000);
 }
 async function gistRestore() {
   if (!gist.on) return;
   try {
     const j = await gistFetch('GET'), files = j.files || {}, tf = files['trades.json'], f = files['marks.json'];
     if (tf) { const all = JSON.parse(tf.truncated ? await (await fetch(tf.raw_url)).text() : tf.content); if (Array.isArray(all)) { const ids = new Set(trades.map(x => x.id)); trades.push(...all.filter(x => x && x.id && !ids.has(x.id))); } }
-    gist.ready = true; saveTrades();
+    const lf = files['levels.json'];
+    if (lf) { const all = JSON.parse(lf.truncated ? await (await fetch(lf.raw_url)).text() : lf.content); if (Array.isArray(all)) { const ids = new Set(levels.map(x => x.id)); levels.push(...all.filter(x => x && x.id && !ids.has(x.id))); } }
+    gist.ready = true; saveTrades(); saveLevels();
     if (!f) return;
     const txt = f.truncated ? await (await fetch(f.raw_url)).text() : f.content, arr = JSON.parse(txt); if (!Array.isArray(arr)) return;
     const have = new Map(marks.map(m => [m.id, m])); let add = 0;
@@ -596,8 +603,8 @@ http.createServer(async (req, res) => {
       const site = req.headers['sec-fetch-site'];
       if (req.method !== 'GET' && site && site !== 'same-origin' && site !== 'none') return send(res, 403, { error: 'cross-site request blocked' });
       /* public read-only site: pages + market data + signal history are open (SATURN_PUBLIC=0 locks everything); scan, alerts, Telegram and admin stay behind the password */
-      const open = PASS && process.env.SATURN_PUBLIC !== '0' && req.method === 'GET' && (!u.pathname.startsWith('/api/') || ['/api/health', '/api/quotes', '/api/candles', '/api/signals', '/api/marks', '/api/payment', '/api/trades'].includes(u.pathname));
-      const payOpen = PASS && process.env.SATURN_PUBLIC !== '0' && (u.pathname === '/api/payment/claim' || u.pathname === '/api/payment' || u.pathname === '/api/payment/claims' || u.pathname === '/api/payment/claims/mark' || u.pathname === '/api/admin/login' || u.pathname === '/api/trades' || u.pathname === '/api/trades/delete');
+      const open = PASS && process.env.SATURN_PUBLIC !== '0' && req.method === 'GET' && (!u.pathname.startsWith('/api/') || ['/api/health', '/api/quotes', '/api/candles', '/api/signals', '/api/marks', '/api/payment', '/api/trades', '/api/levels'].includes(u.pathname));
+      const payOpen = PASS && process.env.SATURN_PUBLIC !== '0' && (u.pathname === '/api/payment/claim' || u.pathname === '/api/payment' || u.pathname === '/api/payment/claims' || u.pathname === '/api/payment/claims/mark' || u.pathname === '/api/admin/login' || u.pathname === '/api/trades' || u.pathname === '/api/trades/delete' || u.pathname === '/api/levels' || u.pathname === '/api/levels/delete');
       if (!open && !payOpen && !authed(req)) { if (!PASS) return send(res, 403, { error: 'open this on http://localhost, or set SATURN_PASS' }); res.setHeader('WWW-Authenticate', 'Basic realm="VORTEX"'); return send(res, 401, { error: 'password required' }); }
     }
     if (req.method === 'POST' && u.pathname === '/api/admin/login') {
@@ -622,6 +629,16 @@ http.createServer(async (req, res) => {
       const c = cleanTrade(b); if (typeof c === 'string') return send(res, 400, { error: c });
       if (old) Object.assign(old, c, { edited: Date.now() }); else trades.push(Object.assign({ id: require('crypto').randomBytes(6).toString('hex'), added: Date.now() }, c));
       saveTrades(); return send(res, 200, { ok: true });
+    }
+    if (u.pathname === '/api/levels' && req.method === 'GET') return send(res, 200, { levels: levels.slice(0, 30), now: Date.now(), backup: { on: gist.on && !!gist.ready, err: gist.err } });
+    if ((u.pathname === '/api/levels' || u.pathname === '/api/levels/delete') && req.method === 'POST') {
+      if (!admOk(req)) return send(res, 401, { error: 'admin sign-in required' });
+      let b; try { b = JSON.parse(await readBody(req, 2048) || '{}'); } catch (e) { return send(res, e.code || 400, { error: e.message }); }
+      if (u.pathname.endsWith('/delete')) { const n = levels.length; levels = levels.filter(x => x.id !== b.id); if (levels.length === n) return send(res, 404, { error: 'not found' }); saveLevels(); return send(res, 200, { ok: true }); }
+      const prices = [...new Set(String(b.prices || '').split(/[\s,;]+/).filter(Boolean).map(Number))];
+      if (!prices.length || prices.length > 12 || prices.some(p => !(p > 100 && p < 100000))) return send(res, 400, { error: 'enter 1 to 12 gold prices, separated by commas or spaces' });
+      levels.unshift({ id: require('crypto').randomBytes(6).toString('hex'), at: Date.now(), prices: prices.sort((x, y) => y - x), note: String(b.note || '').slice(0, 160) });
+      saveLevels(); return send(res, 200, { ok: true });
     }
     if (u.pathname === '/api/payment' && req.method === 'GET') return send(res, 200, { methods: PAY.methods, plans: PAY.plans });
     if (u.pathname === '/api/payment' && req.method === 'POST') {
