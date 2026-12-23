@@ -33,8 +33,8 @@ let OANDA_ACC = process.env.OANDA_ACCOUNT || '';
 const DEFAULT_MAP = OANDA_TOKEN ? {
   XAUUSD: ['oanda', 'XAU_USD'], NAS100: ['oanda', 'NAS100_USD'], BTCUSD: ['binance', 'BTCUSDT']
 } : {
-  /* gold: Binance PAXG (gold-backed token, free live feed). GOLD_FEED=twelve keeps Twelve Data. Falls back to Twelve Data if Binance is unreachable */
-  XAUUSD: process.env.GOLD_FEED === 'twelve' ? ['twelve', 'XAU/USD'] : ['binance', 'PAXGUSDT'], NAS100: ['twelve', 'NDX'], BTCUSD: ['binance', 'BTCUSDT']
+  /* gold: real XAU/USD candles from Twelve Data when a key is set (see goldTd below). GOLD_FEED=binance uses the PAXG token instead */
+  XAUUSD: TD_KEY && !['binance', 'pyth'].includes(process.env.GOLD_FEED || '') ? ['twelve', 'XAU/USD'] : ['binance', 'PAXGUSDT'], NAS100: ['twelve', 'NDX'], BTCUSD: ['binance', 'BTCUSDT']
 };
 const TD_FALLBACK = { XAUUSD: 'XAU/USD' };
 let MAP = DEFAULT_MAP;
@@ -80,7 +80,7 @@ const clean = a => a.filter(c => c.t > 0 && c.o > 0 && c.h > 0 && c.l > 0 && c.c
    GOLD_FEED=pyth is the default; GOLD_FEED=binance|twelve opts out. If Pyth fails, we fall back to PAXG + spot calibration. */
 const PYTH = (process.env.PYTH_BASE || 'https://benchmarks.pyth.network').replace(/\/$/, '');
 const PYTH_RES = { '1m': ['1', 60], '5m': ['5', 300], '15m': ['15', 900], '30m': ['30', 1800], '1H': ['60', 3600], '4H': ['240', 14400], '1D': ['D', 86400] };
-const PYTH_ON = !['binance', 'twelve'].includes(process.env.GOLD_FEED || '');
+const PYTH_ON = process.env.GOLD_FEED === 'pyth'; // the free Pyth chart endpoint was shut down on 26 Aug 2026
 async function pythHist(r, from, to) {
   let err; for (const sym of ['Metal.XAU/USD', encodeURIComponent('Metal.XAU/USD')]) { try { return await getJSON(`${PYTH}/v1/shims/tradingview/history?symbol=${sym}&resolution=${r}&from=${from}&to=${to}`); } catch (e) { err = e; } } throw err;
 }
@@ -117,8 +117,8 @@ async function oandaQuotes(list) {
   return out;
 }
 const tdAlt = { NDX: 'QQQ', DJI: 'DIA', SPX: 'SPY' }, tdBad = {}, tdProxy = sym => !!(tdAlt[sym] && tdBad[sym] && Date.now() - tdBad[sym] < 6 * 3600e3);
-async function tdFetch(sym, tf, hi, scale) {
-  const j = await tdGet(`${TWELVE}/time_series?symbol=${encodeURIComponent(sym)}&interval=${IV[tf][1]}&outputsize=500&order=ASC&timezone=UTC&apikey=${encodeURIComponent(TD_KEY)}`, hi);
+async function tdFetch(sym, tf, hi, scale, size = 500) {
+  const j = await tdGet(`${TWELVE}/time_series?symbol=${encodeURIComponent(sym)}&interval=${IV[tf][1]}&outputsize=${size}&order=ASC&timezone=UTC&apikey=${encodeURIComponent(TD_KEY)}`, hi);
   if (j.status === 'error' || !Array.isArray(j.values)) throw new Error(scrub(j.message || 'Twelve Data error'));
   return clean(j.values.map(v => ({ t: Date.parse(String(v.datetime).replace(' ', 'T') + 'Z'), o: +v.open * scale, h: +v.high * scale, l: +v.low * scale, c: +v.close * scale, v: +(v.volume || 0) })));
 }
@@ -129,7 +129,30 @@ async function tdCandles(sym, tf, hi) {
   try { return await tdFetch(sym, tf, hi, 1); }
   catch (e) { if (tdAlt[sym] && !/timeout|credit|limit|minute/i.test(e.message)) { tdBad[sym] = Date.now(); return tdFetch(tdAlt[sym], tf, hi, sym === 'NDX' ? sc : 1); } throw e; }
 }
-const series = (sym, tf) => { const [p, s] = ACTIVE_MAP[sym]; return cached(sym + '|' + tf, p === 'binance' || p === 'oanda' ? 3000 : TD_TTL[tf], () => (p === 'binance' ? (sym === 'XAUUSD' && PYTH_ON ? pythCandles(tf).then(a => { GOLD.pyth = Date.now(); GOLD.t = GOLD.t || Date.now(); return a; }).catch(e => { GOLD.pyth = 0; GOLD.err = scrub(e.message || String(e)); return binanceCandles(s, tf).then(goldAdj); }) : binanceCandles(s, tf).then(a => (sym === 'XAUUSD' ? goldAdj(a) : a))).catch(e => { if (TD_FALLBACK[sym] && TD_KEY) return tdCandles(TD_FALLBACK[sym], tf, true); throw e; }) : p === 'oanda' ? oandaCandles(s, tf) : tdCandles(s, tf, FOCUS.includes(sym))).then(a => { if (!a.length) throw new Error('no candles returned'); return a; })); };
+/* Real gold on the free Twelve Data plan (800 requests a day, 8 a minute). Only three series are ever requested and every other timeframe is built from them:
+   1m every 150 s (~576/day), 1h every 15 min (~96/day), 1day every 6 h. One request costs one credit whatever its size. Barely anything is requested while gold is shut. */
+const GOLD_RAW = { '1m': ['1m', 5000, 150e3], '5m': ['1m'], '15m': ['1m'], '30m': ['1m'], '1H': ['1H', 2500, 900e3], '4H': ['1H'], '1D': ['1D', 500, 6 * 3600e3] };
+const GOLD_SEC = { '5m': 300, '15m': 900, '30m': 1800, '4H': 14400 };
+const goldTD = () => !!(ACTIVE_MAP.XAUUSD && ACTIVE_MAP.XAUUSD[0] === 'twelve');
+function resample(a, sec) {
+  const out = [];
+  for (const c of a) { const k = Math.floor(c.t / (sec * 1000)) * sec * 1000, x = out[out.length - 1]; if (x && x.t === k) { x.h = Math.max(x.h, c.h); x.l = Math.min(x.l, c.l); x.c = c.c; x.v += c.v; } else out.push({ t: k, o: c.o, h: c.h, l: c.l, c: c.c, v: c.v }); }
+  return out.slice(1); // the first bucket is usually cut off
+}
+const goldRaw = base => { const [, size, ttl] = GOLD_RAW[base]; return cached('raw|' + base, fxOpenNow() ? ttl : 3600e3, () => tdFetch('XAU/USD', base, true, 1, size).then(a => { if (!a.length) throw new Error('no candles returned'); GOLD.err = ''; if (base === '1m') goldOffset(a).catch(() => {}); return a; }).catch(e => { GOLD.err = scrub(e.message || String(e)); throw e; })); };
+/* the chart's last price ticks with PAXG, shifted to match the last real gold candle (no extra credits) */
+async function goldOffset(a) {
+  if (!USE_BINANCE || a.length < 3) return;
+  const k = await binanceCandles('PAXGUSDT', '1m'), ref = a[a.length - 2], p = k.find(c => c.t === ref.t);
+  if (p && Math.abs(ref.c - p.c) < 0.03 * ref.c) { GOLD.off = ref.c - p.c; GOLD.t = Date.now(); }
+}
+async function goldTd(tf) {
+  const base = GOLD_RAW[tf][0];
+  try { const a = await goldRaw(base); return GOLD_SEC[tf] ? resample(a, GOLD_SEC[tf]) : a; }
+  catch (e) { if (!USE_BINANCE) throw e; return (await binanceCandles('PAXGUSDT', tf)).map(c => Object.assign(c, { o: c.o + GOLD.off, h: c.h + GOLD.off, l: c.l + GOLD.off, c: c.c + GOLD.off, paxg: true })); } // chart stays up; the scanner will not signal on these
+}
+const series = (sym, tf) => {
+  if (sym === 'XAUUSD' && goldTD()) return cached(sym + '|' + tf, 5000, () => goldTd(tf)); const [p, s] = ACTIVE_MAP[sym]; return cached(sym + '|' + tf, p === 'binance' || p === 'oanda' ? 3000 : TD_TTL[tf], () => (p === 'binance' ? (sym === 'XAUUSD' && PYTH_ON ? pythCandles(tf).then(a => { GOLD.pyth = Date.now(); GOLD.t = GOLD.t || Date.now(); return a; }).catch(e => { GOLD.pyth = 0; GOLD.err = scrub(e.message || String(e)); return binanceCandles(s, tf).then(goldAdj); }) : binanceCandles(s, tf).then(a => (sym === 'XAUUSD' ? goldAdj(a) : a))).catch(e => { if (TD_FALLBACK[sym] && TD_KEY) return tdCandles(TD_FALLBACK[sym], tf, true); throw e; }) : p === 'oanda' ? oandaCandles(s, tf) : tdCandles(s, tf, FOCUS.includes(sym))).then(a => { if (!a.length) throw new Error('no candles returned'); return a; })); };
 
 /* gold calibration: PAXG (a gold token) trades a few dollars off spot XAU/USD and the gap drifts. We keep the free real-time PAXG candles but shift them by the live gap to spot,
    re-measured against Twelve Data XAU/USD every 5 minutes (about 290 credits a day). Skipped while the gold market is closed. GOLD_OFFSET=<number> forces a fixed gap, GOLD_CALIBRATE=0 turns it off. */
@@ -159,6 +182,9 @@ async function quotes() {
       bs.forEach(([k, [, s]]) => { if (m[s] > 0) out[k] = { price: m[s] + (k === 'XAUUSD' ? GOLD.off : 0), t: Date.now(), src: 'binance' }; });
       if (PYTH_ON && out.XAUUSD) { try { const g = await series('XAUUSD', '1m'); if (GOLD.pyth && Date.now() - GOLD.pyth < 120000 && g.length) out.XAUUSD = { price: g[g.length - 1].c, t: Date.now(), src: 'pyth' }; } catch (e) { /* keep binance */ } }
     } catch (e) { /* fall through to cached candles */ }
+  }
+  if (goldTD() && USE_BINANCE && GOLD.t && Date.now() - GOLD.t < 15 * 60000 && fxOpenNow()) {
+    try { const x = await cached('paxq', 1500, () => getJSON(`${BINANCE}/api/v3/ticker/price?symbol=PAXGUSDT`)); if (+x.price > 0) out.XAUUSD = { price: +x.price + GOLD.off, t: Date.now(), src: 'twelvedata' }; } catch (e) { /* fall through to cached candles */ }
   }
   const os = Object.entries(ACTIVE_MAP).filter(([, [p]]) => p === 'oanda');
   if (os.length) {
@@ -428,7 +454,7 @@ setTimeout(() => gistRestore().catch(() => {}), 1500);
    Still undecided after 12 hours = EXPIRED, scored at the last close. 1 pip: gold 0.1, BTC 1, NAS100 1 point. */
 const PIP = { XAUUSD: 0.1, BTCUSD: 1, NAS100: 1 }, RR_WIN = 1.5, BE_AT = 0.75, RULE_VER = 2, MARK_EXPIRE = 12 * 3600e3;
 const pipOf = (sym, d) => d / (PIP[sym] || 1);
-function markPx(m) { const sh = m.sym === 'XAUUSD' && !m.adj && GOLD.off ? GOLD.off : 0; return { price: m.price + sh, level: (m.level || m.price) + sh }; }
+function markPx(m) { const sh = m.sym === 'XAUUSD' && !m.adj && !goldTD() && GOLD.off ? GOLD.off : 0; return { price: m.price + sh, level: (m.level || m.price) + sh }; }
 function scoreMark(m, cs) {
   const { price, level } = markPx(m), buy = m.side === 'BUY';
   const R = m.risk > 0 ? m.risk : Math.max(Math.abs(price - level) + 0.0003 * price, 0.0006 * price);
@@ -504,6 +530,7 @@ async function scanMarks() {
       const m1 = await series(sym, '1m'); if (!m1 || m1.length < 40) { markScan.info[sym] = 'no candles'; continue; }
       /* gold: wait up to 3 minutes after a start for the spot feed / calibration, then go on regardless so the scan can never stall */
       if (sym === 'XAUUSD' && crypto && !(GOLD.pyth && Date.now() - GOLD.pyth < 120000) && TD_KEY && process.env.GOLD_CALIBRATE !== '0' && !process.env.GOLD_OFFSET && !GOLD.t && fxOpenNow() && Date.now() - BOOT_AT < 180000) { markScan.info[sym] = 'waiting for gold calibration'; continue; }
+      if (sym === 'XAUUSD' && goldTD() && m1[m1.length - 1].paxg) { markScan.info[sym] = 'real gold feed unavailable: ' + GOLD.err; continue; }
       const lastClosed = m1[m1.length - 2];                       // the newest candle that has finished
       if (!crypto && Date.now() - lastClosed.t > 6 * 60000) { markScan.info[sym] = 'stale feed'; continue; }   // stale feed: never signal on old data
       if (lastSeen[sym] === undefined) {
@@ -511,12 +538,12 @@ async function scanMarks() {
         /* after a restart/redeploy: rebuild the recent marks from the same rule so nothing disappears. Rule is non-repainting, so this equals what fired live. No Telegram for these. */
         try {
           const bs = []; for (const [tf, ms] of [['1H', 3600e3], ['4H', 14400e3], ['1D', 86400e3]]) bs.push({ tf, ms, cs: (await series(sym, tf)).slice(0, -1) });
-          const long = mergeCs(await histCandles(sym), m1.slice(0, -1)); hist1m[sym] = long; markScan.info[sym] = 'rebuilt from ' + long.length + ' 1m candles (' + (long.length ? new Date(long[0].t).toISOString().slice(0, 10) : '-') + ' →), feed ' + (sym === 'XAUUSD' ? (GOLD.pyth ? 'pyth' : 'paxg') : ACTIVE_MAP[sym][0]);
+          const long = mergeCs(await histCandles(sym), m1.slice(0, -1)); hist1m[sym] = long; markScan.info[sym] = 'rebuilt from ' + long.length + ' 1m candles (' + (long.length ? new Date(long[0].t).toISOString().slice(0, 10) : '-') + ' →), feed ' + (sym === 'XAUUSD' && !goldTD() ? (GOLD.pyth ? 'pyth' : 'paxg') : ACTIVE_MAP[sym][0]);
           const sg0 = Engine.signals(long, bs, { gap: Math.round(MARK_GAP / 60000), relevel: 60 });
           let add = 0;
           for (const q of sg0) {
             if ((sym === 'XAUUSD' && !fxOpenNow(q.t)) || q.t < Date.now() - HIST_DAYS * 864e5 || marks.some(m => m.sym === sym && Math.abs(m.t - q.t) < 90e3 && m.side === q.side)) continue;
-            marks.push({ id: 'B' + q.t.toString(36) + sym.slice(0, 2), sym, side: q.side, price: q.price, t: q.t, at: q.t + 60000, adj: GOLD.t > 0 || sym !== 'XAUUSD', tf: '1m', level: q.level, ktf: q.ktf, touches: q.touches, score: q.score, big: q.big, backfill: true }); add++;
+            marks.push({ id: 'B' + q.t.toString(36) + sym.slice(0, 2), sym, side: q.side, price: q.price, t: q.t, at: q.t + 60000, adj: GOLD.t > 0 || goldTD() || sym !== 'XAUUSD', tf: '1m', level: q.level, ktf: q.ktf, touches: q.touches, score: q.score, big: q.big, backfill: true }); add++;
           }
           if (add) { marks.sort((a, b) => b.at - a.at); saveMarks(); console.log('marks rebuilt', sym, add, 'from', long.length, '1m candles'); resolveMarks().catch(() => {}); }
         } catch (e) { markScan.info[sym] = 'rebuild error: ' + scrub(e.message || String(e)); console.error('marks rebuild', sym, e.message); }
@@ -533,7 +560,7 @@ async function scanMarks() {
         if (sym === 'XAUUSD' && !fxOpenNow(q.t)) continue;   // gold is shut at weekends; the backup PAXG feed keeps trading, so never signal on it then
         const side = q.side;
         if (marks.some(m => m.sym === sym && (Date.now() - m.at < MARK_GAP || (m.side === side && Math.abs(m.level - q.level) < 0.0005 * q.level && Date.now() - m.at < 4 * 3600e3)))) continue;
-        const m = { id: 'M' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4), sym, side, price: q.price, t: q.t, at: Date.now(), adj: GOLD.t > 0 || sym !== 'XAUUSD', tf: '1m', level: q.level, ktf: q.ktf, touches: q.touches, score: q.score, big: q.big };
+        const m = { id: 'M' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4), sym, side, price: q.price, t: q.t, at: Date.now(), adj: GOLD.t > 0 || goldTD() || sym !== 'XAUUSD', tf: '1m', level: q.level, ktf: q.ktf, touches: q.touches, score: q.score, big: q.big };
         marks.unshift(m); saveMarks();
         tgSendLogged(markText(m)).catch(() => {});
         console.log('MARK', side, sym, q.price, 'level', q.level, q.ktf);
@@ -702,7 +729,7 @@ http.createServer(async (req, res) => {
     if (u.pathname === '/api/quotes') return send(res, 200, { quotes: await quotes(), t: Date.now() });
     if (u.pathname === '/api/marks') {
       const sy = u.searchParams.get('symbol'), lim = Math.min(2000, Math.max(1, parseInt(u.searchParams.get('limit')) || 500));
-      return send(res, 200, { marks: marks.filter(m => !sy || m.sym === sy).slice(0, lim).map(m => (m.sym === 'XAUUSD' && !m.adj && GOLD.off ? Object.assign({}, m, { price: m.price + GOLD.off, level: m.level + GOLD.off }) : m)), gold: { feed: GOLD.pyth && Date.now() - GOLD.pyth < 120000 ? 'pyth' : ACTIVE_MAP.XAUUSD ? ACTIVE_MAP.XAUUSD[0] : null, offset: +GOLD.off.toFixed(2), calibrated: GOLD.t || 0, err: GOLD.err || '' }, on: SIG_ON, t: Date.now(), backup: { on: gist.on, last: gist.last, err: gist.err, restored: gist.restored }, pip: PIP, scan: { on: SIG_ON, everySec: MARK_MS / 1000, syms: MARK_SYMS, last: markScan.last, err: markScan.err, info: markScan.info } });
+      return send(res, 200, { marks: marks.filter(m => !sy || m.sym === sy).slice(0, lim).map(m => (m.sym === 'XAUUSD' && !m.adj && !goldTD() && GOLD.off ? Object.assign({}, m, { price: m.price + GOLD.off, level: m.level + GOLD.off }) : m)), gold: { feed: GOLD.pyth && Date.now() - GOLD.pyth < 120000 ? 'pyth' : ACTIVE_MAP.XAUUSD ? ACTIVE_MAP.XAUUSD[0] : null, offset: +GOLD.off.toFixed(2), calibrated: GOLD.t || 0, err: GOLD.err || '' }, on: SIG_ON, t: Date.now(), backup: { on: gist.on, last: gist.last, err: gist.err, restored: gist.restored }, pip: PIP, scan: { on: SIG_ON, everySec: MARK_MS / 1000, syms: MARK_SYMS, last: markScan.last, err: markScan.err, info: markScan.info } });
     }
     if (u.pathname === '/api/signals') {
       const lim = Math.min(20000, Math.max(1, parseInt(u.searchParams.get('limit')) || 5000));
