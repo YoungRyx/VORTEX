@@ -266,7 +266,7 @@ const fp = n => (n >= 100 ? n.toFixed(2) : n >= 10 ? n.toFixed(3) : n >= 1 ? n.t
 const styleTag = s => { const c = Engine.STYLES[styleOf(s)]; return c.label + ' · ' + c.tfs.trigger + '/' + c.tfs.structure + '/' + c.tfs.bias; };
 const sigText = s => 'VORTEX SIGNAL ' + s.grade + '\n' + (s.dir === 'Long' ? '🟢 LONG ' : '🔴 SHORT ') + s.sym + '\n' + styleTag(s) + '\nEntry: ' + fp(s.entry) + '\nSL: ' + fp(s.sl) + '\nTP: ' + fp(s.tp) + '  (RR 1:' + s.rr + ')\nScore: ' + s.score + '/100\n' + (s.reasons || []).slice(0, 4).map(r => '• ' + r).join('\n') + '\nNot advice. Verify the price with your broker.';
 const resText = s => (s.status === 'tp' ? '✅ TP HIT ' : s.status === 'sl' ? '❌ SL HIT ' : '⏱ EXPIRED ') + s.sym + ' ' + s.dir + '\nResult: ' + (s.r > 0 ? '+' : '') + s.r + 'R';
-const fxOpenNow = () => { const d = new Date(), dy = d.getUTCDay(), h = d.getUTCHours(); return dy === 6 ? false : dy === 0 ? h >= 22 : dy === 5 ? h < 22 : true; };
+const fxOpenNow = (at = Date.now()) => { const d = new Date(at), dy = d.getUTCDay(), h = d.getUTCHours(); return dy === 6 ? false : dy === 0 ? h >= 22 : dy === 5 ? h < 22 : true; };
 
 /* advance one open signal using the cached 15m candles (wicks count) plus the live price; both hit in one candle = SL (conservative) */
 function stepSignal(s, price, candles) {
@@ -515,7 +515,7 @@ async function scanMarks() {
           const sg0 = Engine.signals(long, bs, { gap: Math.round(MARK_GAP / 60000), relevel: 60 });
           let add = 0;
           for (const q of sg0) {
-            if (q.t < Date.now() - HIST_DAYS * 864e5 || marks.some(m => m.sym === sym && Math.abs(m.t - q.t) < 90e3 && m.side === q.side)) continue;
+            if ((sym === 'XAUUSD' && !fxOpenNow(q.t)) || q.t < Date.now() - HIST_DAYS * 864e5 || marks.some(m => m.sym === sym && Math.abs(m.t - q.t) < 90e3 && m.side === q.side)) continue;
             marks.push({ id: 'B' + q.t.toString(36) + sym.slice(0, 2), sym, side: q.side, price: q.price, t: q.t, at: q.t + 60000, adj: GOLD.t > 0 || sym !== 'XAUUSD', tf: '1m', level: q.level, ktf: q.ktf, touches: q.touches, score: q.score, big: q.big, backfill: true }); add++;
           }
           if (add) { marks.sort((a, b) => b.at - a.at); saveMarks(); console.log('marks rebuilt', sym, add, 'from', long.length, '1m candles'); resolveMarks().catch(() => {}); }
@@ -530,6 +530,7 @@ async function scanMarks() {
       const sg = Engine.signals(closed, sets.map(x => ({ tf: x.tf, ms: x.ms, cs: x.cs.slice(0, -1) })), { gap: Math.round(MARK_GAP / 60000), relevel: 60 });
       for (const q of sg) {
         if (!fresh.some(c => c.t === q.t)) continue;
+        if (sym === 'XAUUSD' && !fxOpenNow(q.t)) continue;   // gold is shut at weekends; the backup PAXG feed keeps trading, so never signal on it then
         const side = q.side;
         if (marks.some(m => m.sym === sym && (Date.now() - m.at < MARK_GAP || (m.side === side && Math.abs(m.level - q.level) < 0.0005 * q.level && Date.now() - m.at < 4 * 3600e3)))) continue;
         const m = { id: 'M' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4), sym, side, price: q.price, t: q.t, at: Date.now(), adj: GOLD.t > 0 || sym !== 'XAUUSD', tf: '1m', level: q.level, ktf: q.ktf, touches: q.touches, score: q.score, big: q.big };
