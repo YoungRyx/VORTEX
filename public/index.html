@@ -675,6 +675,9 @@ class SChart{
   /* sessions strip */
   if(this.ind.sess&&this.o.tf!=='1D'){for(let i=i0;i<=i1;i++){const h=new Date(cs[i].t).getUTCHours(),c=h>=12&&h<16?'rgba(255,255,255,.75)':h>=7&&h<12?'rgba(190,190,190,.65)':h>=16&&h<21?'rgba(34,197,94,.55)':'rgba(148,163,205,.35)';g.fillStyle=c;g.fillRect(X(i)-bw/2,padT,bw+.5,4)}}
   /* levels & zones */
+  if(this.ind.msnr&&!mini&&window.Engine&&len>40){const k=len+'|'+cs[len-1].t;if(this.msk!==k){this.msk=k;const w=cs.slice(-301,-1);this.mso=len-1-w.length;this.ms=Engine.msnrMap(w)}
+   const px=cl[len-1],near=this.ms.filter(l=>l.fresh).sort((x,y)=>Math.abs(x.p-px)-Math.abs(y.p-px)),pick=[];for(const l of near){if(pick.filter(q=>q.res===l.res).length<4&&!pick.some(q=>Math.abs(Y(q.p)-Y(l.p))<12))pick.push(l)}
+   pick.forEach(l=>{const y=Math.round(Y(l.p))+.5;if(y<padT||y>padT+priceH)return;const col=l.res?'#d9707c':'#5fbf8f';g.strokeStyle=col;g.globalAlpha=.75;g.setLineDash([6,3]);g.beginPath();g.moveTo(Math.max(padL,X(l.i+this.mso)),y);g.lineTo(W-padR,y);g.stroke();g.setLineDash([]);g.globalAlpha=1;g.fillStyle=col;g.textAlign='right';g.textBaseline='bottom';g.font='10px "JetBrains Mono",ui-monospace,monospace';g.fillText(l.kind+'  '+pf(sym,l.p),W-padR-4,y-2)})}
   if(this.ind.levels&&!this.ind.plan&&window.Engine&&len>40){const k=len+'|'+cs[len-1].t;if(this.pvk!==k){this.pvk=k;const w=cs.slice(-201,-1),at=atrSeries(w);this.pvo=len-1-w.length;this.pv=Engine.msLevels(w,at[at.length-1])}
    const price=cl[len-1],near=this.pv.slice().sort((x,y)=>Math.abs(x.p-price)-Math.abs(y.p-price)),show=near.filter(l=>l.fresh).slice(0,mini?3:6).concat(mini?[]:near.filter(l=>!l.fresh).slice(0,3));
    show.forEach(l=>{const y=Math.round(Y(l.p))+.5,x0=Math.max(padL,X(l.i+this.pvo));g.strokeStyle=l.fresh?(l.type==='A'?'#b23a48':'#cfcfcf'):'#4a4a4a';g.setLineDash(l.fresh?[]:[3,4]);g.beginPath();g.moveTo(x0,y);g.lineTo(W-padR,y);g.stroke();g.setLineDash([]);if(!mini){g.fillStyle=l.fresh?(l.type==='A'?'#d9707c':'#cfcfcf'):'#666';g.textAlign='right';g.textBaseline='bottom';g.font='10px "JetBrains Mono",ui-monospace,monospace';g.fillText((l.fresh?'':'unfresh ')+l.kind+'  '+nf(l.p,dec),W-padR-6,y-3);g.font='11px Inter,system-ui'}})}
@@ -805,7 +808,7 @@ function bindRiskCalc(root){
 /* ---------- terminal ---------- */
 const TOOLS=[['cross','crosshair','Crosshair / pan'],['trend','trend','Trend line'],['hline','hline','Horizontal line'],['vline','vline','Vertical line'],['rect','rect','Rectangle'],['fib','fib','Fibonacci retracement'],['measure','ruler','Measure']];
 const CTYPES=[['candles','Candles'],['ohlc','OHLC bars'],['line','Line'],['area','Area']];
-const INDOPT=[['plan','Levels & reversals'],['sess','Sessions'],['vol','Volume']];
+const INDOPT=[['plan','Levels & reversals'],['msnr','MSNR (A, V, OCL, RBS, SBR, QM)'],['sess','Sessions'],['vol','Volume']];
 const TERMS=new Map();
 const TVSYM={XAUUSD:'OANDA:XAUUSD',NAS100:'FOREXCOM:NSXUSD',BTCUSD:'BINANCE:BTCUSDT'},TVTF={'1m':'1','5m':'5','15m':'15','30m':'30','1H':'60','4H':'240','1D':'D'};
 function terminal(id,{full=false,clean=false}={}){

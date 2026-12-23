@@ -23,6 +23,23 @@
     tr.forEach((v, i) => { if (i < n - 1) o.push(null); else if (i === n - 1) o.push(a); else { a = (a * (n - 1) + v) / n; o.push(a); } });
     return o;
   }
+  /* Chart layer only (never used for signals): A / V / gap (OCL) levels from candle closes. A close through a level flips it
+     (RBS / SBR), a second flip makes it QM. Fresh until a wick touches it. cs must be closed candles. */
+  function msnrMap(cs) {
+    let L = [];
+    for (let i = 1; i < cs.length; i++) {
+      const a = cs[i - 1], b = cs[i];
+      for (const l of L) {
+        if (l.res ? b.c > l.p : b.c < l.p) { l.res = !l.res; l.flips++; l.fresh = true; }
+        else if (l.fresh && (l.res ? b.h >= l.p : b.l <= l.p)) l.fresh = false;
+      }
+      L = L.filter(l => l.flips < 3);
+      const ua = a.c > a.o, da = a.c < a.o, ub = b.c > b.o, db = b.c < b.o;
+      if ((ua || da) && (ub || db)) L.push({ p: a.c, i: i - 1, res: ua ? db : da && db, gap: ua === ub, flips: 0, fresh: true });
+    }
+    return L.map(l => ({ p: l.p, i: l.i, res: l.res, fresh: l.fresh, kind: l.flips === 2 ? 'QM' : l.flips === 1 ? (l.res ? 'SBR' : 'RBS') : l.gap ? 'OCL' : l.res ? 'A' : 'V' }));
+  }
+
   /* ===== MSNR (Malaysian SNR) — pure price action, no moving averages or oscillators =====
      1. Levels come from the line chart: a close that joins the next candle's open at a turning point.
         A shape (bullish close -> bearish open, at a peak) = resistance. V shape (bearish close -> bullish open, at a valley) = support.
@@ -412,5 +429,5 @@
     }
     return out.sort((a, b) => a.i - b.i);
   }
-  return { evaluate, dol, plan, reversals, sweeps, keyLevels, signals, DOL_TF, atr, msLevels, storyline, MIN_SCORE, MODES, STYLES };
+  return { evaluate, dol, plan, reversals, sweeps, keyLevels, signals, DOL_TF, atr, msLevels, msnrMap, storyline, MIN_SCORE, MODES, STYLES };
 });
