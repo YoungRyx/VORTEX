@@ -772,7 +772,7 @@ const dataNote=()=>LIVE?'Prices come from '+provLabel()+' through the VORTEX ser
 const empty=(i,t,d,btn='')=>`<div class="empty">${ic(i,28)}<h3>${t}</h3><p>${d}</p>${btn}</div>`;
 const field=(name,label,o={})=>`<div class="fld"><label for="f-${name}">${label}</label><input id="f-${name}" name="${name}" type="${o.type||'text'}" placeholder="${o.ph||''}" value="${esc(o.val??'')}" autocomplete="${o.ac||'off'}" ${o.req===false?'':'required'} ${o.extra||''}><div class="err" data-err="${name}" role="alert"></div></div>`;
 const selectF=(name,label,opts,val)=>`<div class="fld"><label for="f-${name}">${label}</label><select id="f-${name}" name="${name}">${opts.map(o=>{const[v,l]=Array.isArray(o)?o:[o,o];return`<option value="${esc(v)}"${String(v)===String(val)?' selected':''}>${esc(l)}</option>`}).join('')}</select><div class="err" data-err="${name}" role="alert"></div></div>`;
-const symOpts=()=>['Forex','Metals','Indices','Crypto','Commodities'].map(c=>`<optgroup label="${c}">${INSTR.filter(i=>i.cat===c).map(i=>`<option value="${i.s}">${i.s} — ${i.n}</option>`).join('')}</optgroup>`).join('');
+const symOpts=()=>['Forex','Metals','Indices','Crypto','Commodities'].filter(c=>INSTR.some(i=>i.cat===c)).map(c=>`<optgroup label="${c}">${INSTR.filter(i=>i.cat===c).map(i=>`<option value="${i.s}">${i.s} — ${i.n}</option>`).join('')}</optgroup>`).join('');
 
 /* ---------- risk maths ---------- */
 function calcRisk({bal,rp,entry,sl,tp,pv}){
