@@ -540,8 +540,9 @@ async function scanMarks() {
           const bs = []; for (const [tf, ms] of [['1H', 3600e3], ['4H', 14400e3], ['1D', 86400e3]]) bs.push({ tf, ms, cs: (await series(sym, tf)).slice(0, -1) });
           const long = mergeCs(await histCandles(sym), m1.slice(0, -1)); hist1m[sym] = long; markScan.info[sym] = 'rebuilt from ' + long.length + ' 1m candles (' + (long.length ? new Date(long[0].t).toISOString().slice(0, 10) : '-') + ' →), feed ' + (sym === 'XAUUSD' && !goldTD() ? (GOLD.pyth ? 'pyth' : 'paxg') : ACTIVE_MAP[sym][0]);
           const sg0 = Engine.signals(long, bs, { gap: Math.round(MARK_GAP / 60000), relevel: 60 });
-          let add = 0;
+          let add = 0; const newest = marks.reduce((x, m) => (m.sym === sym ? Math.max(x, m.t) : x), 0);
           for (const q of sg0) {
+            if (q.t <= newest) continue;   // never insert arrows into history that is already recorded; only fill the gap after the last saved one
             if ((sym === 'XAUUSD' && !fxOpenNow(q.t)) || q.t < Date.now() - HIST_DAYS * 864e5 || marks.some(m => m.sym === sym && Math.abs(m.t - q.t) < 90e3 && m.side === q.side)) continue;
             marks.push({ id: 'B' + q.t.toString(36) + sym.slice(0, 2), sym, side: q.side, price: q.price, t: q.t, at: q.t + 60000, adj: GOLD.t > 0 || goldTD() || sym !== 'XAUUSD', tf: '1m', level: q.level, ktf: q.ktf, touches: q.touches, score: q.score, big: q.big, backfill: true }); add++;
           }
