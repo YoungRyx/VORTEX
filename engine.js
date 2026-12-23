@@ -23,21 +23,44 @@
     tr.forEach((v, i) => { if (i < n - 1) o.push(null); else if (i === n - 1) o.push(a); else { a = (a * (n - 1) + v) / n; o.push(a); } });
     return o;
   }
-  /* Chart layer only (never used for signals): A / V / gap (OCL) levels from candle closes. A close through a level flips it
-     (RBS / SBR), a second flip makes it QM. Fresh until a wick touches it. cs must be closed candles. */
+  /* Chart layer only (never used for signals). Levels sit on candle closes (line chart):
+     A / V = a peak / valley with 3 closes lower / higher on both sides and a move away of at least 1.5 ATR.
+     Gap (OCL) = first close of two large same-colour candles. A close through flips it once (SBR / RBS).
+     QM = high, low, higher high, lower low (mirrored for buys): the level is the left shoulder.
+     Fresh until a wick touches it. cs must be closed candles. */
   function msnrMap(cs) {
-    let L = [];
-    for (let i = 1; i < cs.length; i++) {
-      const a = cs[i - 1], b = cs[i];
-      for (const l of L) {
-        if (l.res ? b.c > l.p : b.c < l.p) { l.res = !l.res; l.flips++; l.fresh = true; }
+    const K = 3, n = cs.length, L = [], sw = []; let tr = 0;
+    const add = (p, i, res, kind) => L.push({ p, i, res, kind, fresh: true, flips: 0 });
+    for (let t = 1; t < n; t++) {
+      const b = cs[t], a = cs[t - 1], r = Math.max(b.h - b.l, Math.abs(b.h - a.c), Math.abs(b.l - a.c));
+      tr += (r - tr) / Math.min(t, 14);
+      for (let j = L.length - 1; j >= 0; j--) {
+        const l = L[j];
+        if (l.res ? b.c > l.p : b.c < l.p) { if (l.flips) { L.splice(j, 1); continue; } l.res = !l.res; l.flips = 1; l.fresh = true; l.kind = l.res ? 'SBR' : 'RBS'; }
         else if (l.fresh && (l.res ? b.h >= l.p : b.l <= l.p)) l.fresh = false;
       }
-      L = L.filter(l => l.flips < 3);
-      const ua = a.c > a.o, da = a.c < a.o, ub = b.c > b.o, db = b.c < b.o;
-      if ((ua || da) && (ub || db)) L.push({ p: a.c, i: i - 1, res: ua ? db : da && db, gap: ua === ub, flips: 0, fresh: true });
+      if (Math.abs(a.c - a.o) > tr && Math.abs(b.c - b.o) > tr && (a.c > a.o) === (b.c > b.o)) add(a.c, t - 1, a.c < a.o, 'GAP');
+      const i = t - K; if (i < K) continue;
+      for (const res of [true, false]) {
+        const d = res ? 1 : -1, p = cs[i].c; let ok = true, away = 0;
+        for (let j = i - K; j <= t && ok; j++) { if (j === i) continue; const x = (p - cs[j].c) * d; if (x < 0 || (x === 0 && j < i)) ok = false; else if (j > i) away = Math.max(away, x); }
+        if (!ok || away < 1.5 * tr) continue;
+        add(p, i, res, res ? 'A' : 'V');
+        const last = sw[sw.length - 1], s = { p, i, res };
+        if (last && last.res === res) { if ((p - last.p) * d > 0) sw[sw.length - 1] = s; else continue; } else sw.push(s);
+      }
+      if (sw.length >= 4) {
+        const [h1, l1, h2, l2] = sw.slice(-4), d = h1.res ? 1 : -1;
+        if (!l2.done && (h2.p - h1.p) * d > 0 && (l1.p - l2.p) * d > 0) {
+          l2.done = true;
+          if (!cs.slice(l2.i, t + 1).some(c => (h1.res ? c.h >= h1.p : c.l <= h1.p))) {
+            const j = L.findIndex(l => l.i === h1.i); if (j >= 0) L.splice(j, 1);
+            L.push({ p: h1.p, i: h1.i, res: h1.res, kind: 'QM', fresh: true, flips: 1 });
+          }
+        }
+      }
     }
-    return L.map(l => ({ p: l.p, i: l.i, res: l.res, fresh: l.fresh, kind: l.flips === 2 ? 'QM' : l.flips === 1 ? (l.res ? 'SBR' : 'RBS') : l.gap ? 'OCL' : l.res ? 'A' : 'V' }));
+    return L.map(l => ({ p: l.p, i: l.i, res: l.res, fresh: l.fresh, kind: l.kind }));
   }
 
   /* ===== MSNR (Malaysian SNR) — pure price action, no moving averages or oscillators =====

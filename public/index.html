@@ -808,7 +808,7 @@ function bindRiskCalc(root){
 /* ---------- terminal ---------- */
 const TOOLS=[['cross','crosshair','Crosshair / pan'],['trend','trend','Trend line'],['hline','hline','Horizontal line'],['vline','vline','Vertical line'],['rect','rect','Rectangle'],['fib','fib','Fibonacci retracement'],['measure','ruler','Measure']];
 const CTYPES=[['candles','Candles'],['ohlc','OHLC bars'],['line','Line'],['area','Area']];
-const INDOPT=[['plan','Levels & reversals'],['msnr','MSNR (A, V, OCL, RBS, SBR, QM)'],['sess','Sessions'],['vol','Volume']];
+const INDOPT=[['plan','Levels & reversals'],['msnr','MSNR (A, V, GAP, RBS, SBR, QM)'],['sess','Sessions'],['vol','Volume']];
 const TERMS=new Map();
 const TVSYM={XAUUSD:'OANDA:XAUUSD',NAS100:'FOREXCOM:NSXUSD',BTCUSD:'BINANCE:BTCUSDT'},TVTF={'1m':'1','5m':'5','15m':'15','30m':'30','1H':'60','4H':'240','1D':'D'};
 function terminal(id,{full=false,clean=false}={}){
