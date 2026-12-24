@@ -91,7 +91,7 @@ async function pythCandles(tf) {
   return clean(j.t.map((t, i) => ({ t: t * 1000, o: +j.o[i], h: +j.h[i], l: +j.l[i], c: +j.c[i], v: +(j.v && j.v[i] || 0) })));
 }
 async function binanceCandles(sym, tf) {
-  const j = await getJSON(`${BINANCE}/api/v3/klines?symbol=${encodeURIComponent(sym)}&interval=${IV[tf][0]}&limit=500`);
+  const j = await getJSON(`${BINANCE}/api/v3/klines?symbol=${encodeURIComponent(sym)}&interval=${IV[tf][0]}&limit=1000`);
   if (!Array.isArray(j)) throw new Error('unexpected Binance response');
   return clean(j.map(k => ({ t: +k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] })));
 }
@@ -140,6 +140,7 @@ function resample(a, sec) {
   return out.slice(1); // the first bucket is usually cut off
 }
 const goldRaw = base => { const [, size, ttl] = GOLD_RAW[base]; return cached('raw|' + base, fxOpenNow() ? ttl : 3600e3, () => tdFetch('XAU/USD', base, true, 1, size).then(a => { if (!a.length) throw new Error('no candles returned'); GOLD.err = ''; if (base === '1m') goldOffset(a).catch(() => {}); return a; }).catch(e => { GOLD.err = scrub(e.message || String(e)); throw e; })); };
+const goldOlder = () => cached('raw|5m', 3600e3, () => tdFetch('XAU/USD', '5m', true, 1, 5000));
 /* the chart's last price ticks with PAXG, shifted to match the last real gold candle (no extra credits) */
 async function goldOffset(a) {
   if (!USE_BINANCE || a.length < 3) return;
@@ -148,7 +149,14 @@ async function goldOffset(a) {
 }
 async function goldTd(tf) {
   const base = GOLD_RAW[tf][0];
-  try { const a = await goldRaw(base); return GOLD_SEC[tf] ? resample(a, GOLD_SEC[tf]) : a; }
+  try {
+    let a = await goldRaw(base); if (!GOLD_SEC[tf]) return a;
+    if (base === '1m') {
+      const recent = resample(a, 300), older = await goldOlder().catch(() => []);
+      a = recent.length ? older.filter(c => c.t < recent[0].t).concat(recent) : older;
+    }
+    return GOLD_SEC[tf] === 300 ? a : resample(a, GOLD_SEC[tf]);
+  }
   catch (e) { if (!USE_BINANCE) throw e; return (await binanceCandles('PAXGUSDT', tf)).map(c => Object.assign(c, { o: c.o + GOLD.off, h: c.h + GOLD.off, l: c.l + GOLD.off, c: c.c + GOLD.off, paxg: true })); } // chart stays up; the scanner will not signal on these
 }
 const series = (sym, tf) => {
@@ -778,7 +786,7 @@ http.createServer(async (req, res) => {
       return send(res, 200, { signals: signals.filter(s => ACTIVE_MAP[s.sym]).slice(0, lim), scan: { on: SIG_ON, last: scanInfo.last, everySec: SCAN_MS / 1000, err: scanInfo.err, telegram: tgOn(), tgOk: tgState.ok, tgErr: tgState.err, minScore: MIN_SCORE, mode: MODE, styles: SCAN_STYLES, pairs: scanInfo.pairs }, now: Date.now() });
     }
     if (u.pathname === '/api/candles') {
-      const sym = u.searchParams.get('symbol'), tf = u.searchParams.get('tf') || '1H', limit = Math.min(500, Math.max(1, parseInt(u.searchParams.get('limit')) || 320));
+      const sym = u.searchParams.get('symbol'), tf = u.searchParams.get('tf') || '1H', limit = Math.min(3000, Math.max(1, parseInt(u.searchParams.get('limit')) || 320));
       if (!ACTIVE_MAP[sym]) return send(res, 404, { error: 'symbol not available: ' + String(sym).slice(0, 12) });
       if (!IV[tf]) return send(res, 400, { error: 'bad timeframe' });
       const all = await series(sym, tf), e = cache.get(sym + '|' + tf);

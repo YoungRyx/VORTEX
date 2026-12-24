@@ -453,7 +453,7 @@ function genCandles(sym,tf,n=320){
  const k=ins.p/p;out.forEach(x=>{x.o*=k;x.h*=k;x.l*=k;x.c*=k});return out}
 const PENDING={},FAILS={};
 function getCandles(sym,tf){const k=sym+'|'+tf;if(CC[k])return CC[k];if(!LIVE)return CC[k]=genCandles(sym,tf);if(FAILS[k]&&Date.now()-FAILS[k]<30000)return null;loadCandles(sym,tf).catch(()=>{});return null}
-function loadCandles(sym,tf,limit=500){const k=sym+'|'+tf;if(CC[k])return Promise.resolve(CC[k]);if(PENDING[k])return PENDING[k];
+function loadCandles(sym,tf,limit=3000){const k=sym+'|'+tf;if(CC[k])return Promise.resolve(CC[k]);if(PENDING[k])return PENDING[k];
  return PENDING[k]=fetch(`/api/candles?symbol=${encodeURIComponent(sym)}&tf=${encodeURIComponent(tf)}&limit=${limit}`,{cache:'no-store'}).then(async r=>{const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'HTTP '+r.status);if(!j.candles||j.candles.length<2)throw new Error('no candles');CC[k]=j.candles;delete PENDING[k];delete FAILS[k];return CC[k]}).catch(e=>{delete PENDING[k];FAILS[k]=Date.now();throw e})}
 function mergeCandles(k,fresh){const a=CC[k];if(!a||!a.length||!fresh.length)return;fresh.forEach(c=>{const l=a[a.length-1];if(c.t===l.t)Object.assign(l,c);else if(c.t>l.t){a.push({...c});a.shift()}else{const x=a.findIndex(y=>y.t===c.t);if(x>=0)Object.assign(a[x],c)}})}
 class MarketDataProvider{candles(){throw new Error('not implemented')}quote(){throw new Error('not implemented')}}
