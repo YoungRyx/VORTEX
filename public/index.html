@@ -445,7 +445,7 @@ const pickSym=(...c)=>c.find(s=>AV().includes(s))||AV()[0];
 const TFS=[['1m',1],['5m',5],['15m',15],['30m',30],['1H',60],['4H',240],['1D',1440]];
 const tfm=tf=>(TFS.find(t=>t[0]===tf)||TFS[4])[1];
 const pf=(s,p)=>nf(p,(BY[s]||{dec:2}).dec);
-const CC={},Q={},ACTIVE=[],TH=[],DRAWS={};
+const CC={},Q={},ACTIVE=[],TH=[],DRAWS={},HIST={};
 function genCandles(sym,tf,n=320){
  const ins=BY[sym],min=tfm(tf),r=mulberry32(hashStr(sym+'|'+tf)),sig=ins.vol/100*Math.sqrt(min/1440),ph=r()*6.28,per=38+hashStr(sym)%20,out=[];
  let p=100;const step=min*60000,t0=Math.floor(Date.now()/step)*step;
@@ -623,7 +623,14 @@ class SChart{
  toggle(k){this.ind[k]=!this.ind[k];this.redraw()}
  setTrade(t){this.trade=t;this.redraw()}
  clearTransient(){this.sel=-1;this.arm=null;this.armUI&&this.host&&this.armUI();this.pend=null;this.cd=null;this.meas=null;this.drag=null}
- clearDraws(){DRAWS[this.o.sym]=[];this.pz.length=0;this.sel=-1;this.savePos();this.clearTransient();this.redraw()}
+ /* undo / redo for drawings and long/short boxes: a snapshot is kept before every change */
+ snap(){return JSON.stringify({p:this.pz,d:DRAWS[this.o.sym]||[]})}
+ get hist(){return HIST[this.o.sym]||(HIST[this.o.sym]={u:[],r:[]})}
+ remember(before){const h=this.hist;h.u.push(before||this.snap());if(h.u.length>100)h.u.shift();h.r.length=0}
+ step(from,to){const h=this.hist;if(!h[from].length)return;h[to].push(this.snap());const v=JSON.parse(h[from].pop());this.clearTransient();this.pz.length=0;this.pz.push(...v.p);DRAWS[this.o.sym]=v.d;this.savePos();this.redraw()}
+ undo(){this.step('u','r')}
+ redo(){this.step('r','u')}
+ clearDraws(){if(this.pz.length||(DRAWS[this.o.sym]||[]).length)this.remember();DRAWS[this.o.sym]=[];this.pz.length=0;this.sel=-1;this.savePos();this.clearTransient();this.redraw()}
  destroy(){clearTimeout(this._lt);this.ro&&this.ro.disconnect();const i=ACTIVE.indexOf(this);if(i>=0)ACTIVE.splice(i,1);this.host.innerHTML=''}
  clampV(){const n=this.cs.length;this.vn=Math.min(this.vn,Math.max(4,n));this.vs=clamp(this.vs,0,Math.max(0,n-this.vn*.1))}
  zoom(f,ax){const s=this.sc;if(!s||!this.cs)return;const pw=s.W-s.padL-s.padR,a=ax==null?pw/2:ax-s.padL,idx=this.vs+a/pw*this.vn,nv=clamp(this.vn*f,4,this.maxVn());this.vs=idx-a/pw*nv;this.vn=nv;this.clampV();this.redraw()}
@@ -649,7 +656,7 @@ class SChart{
   if(zn==='time'){this.drag={m:'tx',x:p.x,vs:this.vs,vn:this.vn};return}
   if(this.arm){this.placePos(p);return}
   const hit=this.posHit(p.x,p.y);if(hit&&hit.h==='del'){this.delPos(hit.i);return}
-  if(hit){this.sel=hit.i;this.drag={m:'pos',h:hit.h,i:hit.i,x:p.x,y:p.y,z:Object.assign({},this.pz[hit.i]),pr:this.pr};this.pr={mn:s0.mn,mx:s0.mx};this.redraw();return} /* price scale stays still while dragging */
+  if(hit){this.sel=hit.i;this.drag={before:this.snap(),m:'pos',h:hit.h,i:hit.i,x:p.x,y:p.y,z:Object.assign({},this.pz[hit.i]),pr:this.pr};this.pr={mn:s0.mn,mx:s0.mx};this.redraw();return} /* price scale stays still while dragging */
   if(tool==='cross'){this.drag={m:'pan',x:p.x,y:p.y,x0:p.x,y0:p.y,vs:this.vs,mn:s0.mn,mx:s0.mx,vy:false};return}
   const d=this.toData(p.x,p.y);
   if(tool==='hline'||tool==='vline'){this.addDraw({k:tool,a:d});return}
@@ -663,18 +670,18 @@ class SChart{
    else{this.vs=d.vs-(p.x-d.x)/s.bw;if(!d.vy&&Math.abs(p.y-d.y)>6)d.vy=true;if(d.vy||this.pr){const dp=(p.y-d.y)/s.priceH*(d.mx-d.mn);this.pr={mn:d.mn+dp,mx:d.mx+dp}}this.clampV()}}
   else if(this.cd)this.cd.b=this.toData(p.x,p.y);else if(this.pend)this.pend.b=this.toData(p.x,p.y);
   this.redraw()}
- pu(e,cancel){if(this.drag){if(this.drag.m==='pos'){this.pr=this.drag.pr;this.savePos()}else if(this.drag.m==='pan'&&!cancel&&this.sel>=0){const q=this.pos(e);if(Math.hypot(q.x-this.drag.x0,q.y-this.drag.y0)<6)this.sel=-1}this.drag=null;if(e.pointerType==='touch')this.cur=null;this.redraw();return}
+ pu(e,cancel){if(this.drag){if(this.drag.m==='pos'){this.pr=this.drag.pr;if(this.drag.before!==this.snap())this.remember(this.drag.before);this.savePos()}else if(this.drag.m==='pan'&&!cancel&&this.sel>=0){const q=this.pos(e);if(Math.hypot(q.x-this.drag.x0,q.y-this.drag.y0)<6)this.sel=-1}this.drag=null;if(e.pointerType==='touch')this.cur=null;this.redraw();return}
   if(this.cd){const c=this.cd,p=this.pos(e);if(cancel)this.cd=null;else if(Math.hypot(p.x-c.x0,p.y-c.y0)>8){this.cd=null;this.finish(c,c.b)}else{this.pend=c;this.cd=null}}this.redraw()}
  finish(c,b){if(c.k==='measure'){this.meas={a:c.a,b};this.redraw();return}this.addDraw({k:c.k,a:c.a,b})}
- addDraw(d){(DRAWS[this.o.sym]=DRAWS[this.o.sym]||[]).push(d);this.redraw()}
+ addDraw(d){this.remember();(DRAWS[this.o.sym]=DRAWS[this.o.sym]||[]).push(d);this.redraw()}
  /* long / short position tool, modelled on TradingView's: pick it, tap the chart, drag the handles. Saved per symbol in this browser. */
  get pz(){if(this._pzs!==this.o.sym){this._pzs=this.o.sym;const v=(store.get('pos',{})||{})[this.o.sym];this._pz=(Array.isArray(v)?v:v?[v]:[]);this.sel=-1}return this._pz}
  savePos(){const all=store.get('pos',{})||{};if(this.pz.length)all[this.o.sym]=this.pz;else delete all[this.o.sym];store.set('pos',all)}
  armPos(side){this.arm=this.arm===side?null:side;this.sel=-1;this.armUI();this.redraw()}
  armUI(){const tm=this.host.closest('.term');if(tm)tm.querySelectorAll('[data-act="tpos"]').forEach(b=>{b.classList.toggle('armed',b.dataset.v===this.arm);b.setAttribute('aria-pressed',b.dataset.v===this.arm)})}
  placePos(p){const s=this.sc,d=BY[this.o.sym].dec,rd=v=>+v.toFixed(d),at=this.toData(p.x,p.y),e=rd(at.p),risk=(s.mx-s.mn)*.09,dir=this.arm==='long'?1:-1,i=this.tIdx(at.t);
-  this.pz.push({side:this.arm,t:at.t,w:this.idxT(i+Math.max(this.vn*.22,90/s.bw))-at.t,e,tp:rd(e+dir*risk*2),sl:rd(e-dir*risk)});this.sel=this.pz.length-1;this.arm=null;this.armUI();this.savePos();this.redraw()}
- delPos(i){this.pz.splice(i,1);this.sel=-1;this.savePos();this.redraw()}
+  this.remember();this.pz.push({side:this.arm,t:at.t,w:this.idxT(i+Math.max(this.vn*.22,90/s.bw))-at.t,e,tp:rd(e+dir*risk*2),sl:rd(e-dir*risk)});this.sel=this.pz.length-1;this.arm=null;this.armUI();this.savePos();this.redraw()}
+ delPos(i){this.remember();this.pz.splice(i,1);this.sel=-1;this.savePos();this.redraw()}
  posBox(z){const s=this.sc;if(!z||!s||!this.cs||this.o.mini)return null;const X=i=>s.padL+(i-this.vs+.5)*s.bw,Y=p=>s.padT+(s.mx-p)/(s.mx-s.mn)*s.priceH,x0=X(this.tIdx(z.t)),x1=Math.max(x0+60,X(this.tIdx(z.t+z.w))),e=Y(z.e),tp=Y(z.tp),sl=Y(z.sl);return{x0,x1,e,tp,sl,top:Math.min(tp,sl),bot:Math.max(tp,sl)}}
  delBtn(b){const s=this.sc;return{x:clamp(b.x1+18,14,s.W-s.padR-14),y:clamp(b.top-4,s.padT+14,s.padT+s.priceH-14)}}
  posHit(x,y){const s=this.sc;if(!s||this.o.mini||x>s.W-s.padR||y>s.H-s.padB)return null;const L=this.pz;
@@ -1405,6 +1412,9 @@ A.edc=el=>{ED.c=el.dataset.v;renderEd()};
 A.addind=el=>{const i=INDS.find(x=>x.id===el.dataset.v);store.set('pendInd',i.id==='matrix'?{ema:true,rsi:true,boll:true}:i.flags);toast(i.name+' will be added to your chart.','ok');go('/dashboard/chart')};
 A.openchart=el=>{closeModal();if(!me()){go('/login?next='+encodeURIComponent('/dashboard/chart'));if(BY[el.dataset.v])store.set('chartSymPending',el.dataset.v);return}S.chartSym=el.dataset.v;saveS();go('/dashboard/chart')};
 A.tpos=el=>termOf(el).chart.armPos(el.dataset.v);
+/* Ctrl+Z (Cmd+Z) undoes on the chart, Ctrl+Y or Ctrl+Shift+Z redoes */
+document.addEventListener('keydown',e=>{if(!(e.ctrlKey||e.metaKey)||e.altKey||/^(INPUT|TEXTAREA|SELECT)$/.test((e.target||{}).tagName||''))return;const k=String(e.key).toLowerCase(),redo=k==='y'||(k==='z'&&e.shiftKey);if(!redo&&k!=='z')return;
+ const all=ACTIVE.filter(c=>!c.o.mini&&c.cs&&c.host.offsetParent),c=all.find(c=>{const r=c.host.getBoundingClientRect();return r.bottom>0&&r.top<innerHeight})||all[0];if(!c)return;e.preventDefault();redo?c.redo():c.undo()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')ACTIVE.forEach(c=>{if(c.arm){c.arm=null;c.armUI();c.redraw()}});if((e.key==='Delete'||e.key==='Backspace')&&!/^(INPUT|TEXTAREA|SELECT)$/.test((e.target||{}).tagName||''))ACTIVE.forEach(c=>{if(!c.o.mini&&c.sel>=0){c.delPos(c.sel);e.preventDefault()}})});
 A.ttf=el=>termOf(el).setTf(el.dataset.v);A.tsym=el=>termOf(el).setSym(el.dataset.v);
 A.tind=el=>{const t=termOf(el);t.chart.toggle(el.dataset.v);t.sync()};
