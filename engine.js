@@ -144,11 +144,13 @@
       const touched = recent.some(hit);
       if (!touched) block.push('waiting for price to tap ' + nf(L.p));
       const k = tr[n - 1], q = tr[n - 2];
+      const kr = k.h - k.l, kw = d > 0 ? Math.min(k.o, k.c) - k.l : k.h - Math.max(k.o, k.c);
+      const pinOk = kr > 0 && kw >= 0.45 * kr && (d > 0 ? k.l <= L.p && k.c >= k.l + 0.55 * kr : k.h >= L.p && k.c <= k.h - 0.55 * kr);
       let ok = d > 0 ? k.c > L.p : k.c < L.p;
-      if (P.conf === 'reject') ok = ok && (d > 0 ? k.c > k.o : k.c < k.o);
+      if (P.conf === 'reject') ok = ok && (d > 0 ? k.c > k.o || pinOk : k.c < k.o || pinOk);
       if (P.conf === 'engulf') ok = ok && (d > 0 ? k.c > k.o && k.c > Math.max(q.o, q.c) : k.c < k.o && k.c < Math.min(q.o, q.c));
-      if (P.conf === 'mss') ok = ok && (d > 0 ? k.c > q.h : k.c < q.l);
-      if (touched && ok) { sc += 25; why.push(cfg.tfs.trigger + ' tap + structure shift: closed ' + (d > 0 ? 'above the previous high' : 'below the previous low')); }
+      if (P.conf === 'mss') ok = ok && ((d > 0 ? k.c > q.h : k.c < q.l) || pinOk);
+      if (touched && ok) { sc += 25; why.push(cfg.tfs.trigger + ' tap + ' + (pinOk && !(d > 0 ? k.c > q.h : k.c < q.l) ? 'sweep rejection wick at level' : 'structure shift: closed ' + (d > 0 ? 'above the previous high' : 'below the previous low'))); }
       else if (touched) block.push('tapped ' + nf(L.p) + ', waiting for a ' + cfg.tfs.trigger + ' structure shift');
       if (!P.kz || !cfg.session || x.session) { sc += 10; if (cfg.session) why.push('inside kill zone'); } else block.push('outside kill zone');
       const ext = d > 0 ? Math.min(L.p, ...recent.map(c => c.l)) : Math.max(L.p, ...recent.map(c => c.h));
@@ -282,39 +284,59 @@
   /* ===== Daily plan: bias, entry zone, stop, target, liquidity pools (stop clusters) and big reversal zones =====
      Everything here is a level where price is likely to REACT, not a prediction. */
   const POOLS = /^(PDH|PDL|PWH|PWL|EQH|EQL|ASIA [HL]|LON [HL])$/;
-  /* key levels: prices where price has turned hard before, more than once. Levels that were touched often and left fast score highest. */
+  /* key levels: prices where price has turned hard before, more than once. Flipped levels (SBR / RBS) stay active once. */
   function keyLevels(cs, a, tf) {
-    const n = cs.length, k = 3, pv = [];
+    const n = cs.length, k = 2, pv = [];
     if (n < 30 || !(a > 0)) return [];
     for (let i = k; i < n - k; i++) {
       let hi = true, lo = true;
       for (let j = 1; j <= k; j++) { if (cs[i].h <= cs[i - j].h || cs[i].h <= cs[i + j].h) hi = false; if (cs[i].l >= cs[i - j].l || cs[i].l >= cs[i + j].l) lo = false; }
-      if (hi) { let m = cs[i].h; for (let j = i + 1; j <= Math.min(n - 1, i + 12); j++) m = Math.min(m, cs[j].l); const r = (cs[i].h - m) / a; if (r >= 1.5) pv.push({ type: 'A', p: cs[i].h, r, i }); }
-      if (lo) { let m = cs[i].l; for (let j = i + 1; j <= Math.min(n - 1, i + 12); j++) m = Math.max(m, cs[j].h); const r = (m - cs[i].l) / a; if (r >= 1.5) pv.push({ type: 'V', p: cs[i].l, r, i }); }
+      if (hi) { let m = cs[i].h; for (let j = i + 1; j <= Math.min(n - 1, i + 10); j++) m = Math.min(m, cs[j].l); const r = (cs[i].h - m) / a; if (r >= 1.35) pv.push({ type: 'A', p: cs[i].h, r, i }); }
+      if (lo) { let m = cs[i].l; for (let j = i + 1; j <= Math.min(n - 1, i + 10); j++) m = Math.max(m, cs[j].h); const r = (m - cs[i].l) / a; if (r >= 1.35) pv.push({ type: 'V', p: cs[i].l, r, i }); }
     }
     const out = [], tw = tf === '1D' ? 3 : tf === '4H' ? 2 : 0;
-    for (const type of ['A', 'V']) {
-      const L = pv.filter(x => x.type === type).sort((x, y) => x.p - y.p); let g = [];
+    for (const baseType of ['A', 'V']) {
+      const L = pv.filter(x => x.type === baseType).sort((x, y) => x.p - y.p); let g = [];
       const flush = () => {
-        if (!g.length) return; const p = g.reduce((t, x) => t + x.p, 0) / g.length, last = Math.max(...g.map(x => x.i));
-        let broken = false; for (let j = last + 1; j < n; j++) if (type === 'A' ? cs[j].c > p + 0.2 * a : cs[j].c < p - 0.2 * a) { broken = true; break; }
-        if (!broken) { const react = g.reduce((t, x) => t + Math.min(x.r, 5), 0), age = (n - 1 - last) / n; out.push({ p, type, tf, touches: g.length, react: +(react / g.length).toFixed(1), score: +(react + 1.5 * (g.length - 1) + tw - 2 * age).toFixed(1), fresh: true, ready: true, kind: 'key level' }); }
+        if (!g.length) return;
+        const p = g.reduce((t, x) => t + x.p, 0) / g.length, last = Math.max(...g.map(x => x.i));
+        let type = baseType, flips = 0, broken = false;
+        for (let j = last + 1; j < n; j++) {
+          const brk = type === 'A' ? cs[j].c > p + 0.2 * a : cs[j].c < p - 0.2 * a;
+          if (brk) {
+            if (flips === 0) { type = type === 'A' ? 'V' : 'A'; flips = 1; }
+            else { broken = true; break; }
+          }
+        }
+        if (!broken) {
+          const react = g.reduce((t, x) => t + Math.min(x.r, 5), 0), age = (n - 1 - last) / n;
+          const kind = flips ? (type === 'V' ? 'RBS flip' : 'SBR flip') : 'key level';
+          out.push({ p, type, tf, touches: g.length, react: +(react / g.length).toFixed(1), score: +(react + 1.5 * (g.length - 1) + tw + (flips ? 0.8 : 0) - 1.0 * age).toFixed(1), fresh: true, ready: true, kind });
+        }
         g = [];
       };
-      for (const x of L) { if (g.length && x.p - g[g.length - 1].p > 0.4 * a) flush(); g.push(x); }
+      for (const x of L) { if (g.length && x.p - g[g.length - 1].p > 0.35 * a) flush(); g.push(x); }
       flush();
     }
     return out;
   }
   /* signals(): the long/short arrows. Evaluated bar by bar with ONLY what was known when that bar closed, so a signal never changes, moves or appears later.
-     cs = chart candles (oldest first); sets = [{tf, ms, cs}] higher-timeframe candles used for key levels. A bar signals when it wicks through a key level and closes back on the right side. */
+     cs = chart candles (oldest first); sets = [{tf, ms, cs}] higher-timeframe candles used for key levels. Fires right on rejection wicks & sweep reversals at local extremes. */
   function signals(cs, sets, o) {
     o = o || {}; const n = cs.length, out = [];
     if (n < 30 || !sets || !sets.length) return out;
     let step = 0; { const d = []; for (let i = Math.max(1, n - 30); i < n; i++) d.push(cs[i].t - cs[i - 1].t); d.sort((a, b) => a - b); step = d[d.length >> 1] || 3600000; }
     const A = atr(cs, 14), S = sets.map(x => ({ tf: x.tf, cs: x.cs, ms: x.ms, at: atr(x.cs, 14), e: 0 }));
     const minScore = o.minScore || 4, gap = o.gap || 6, from = Math.max(20, o.from || 20);
+    const strictTrend = o.trend === true || o.trend === 'strict';
     let key = '', lv = [], aRef = 0, last = -99; const lastLv = [], TD = [];
+    const isLocalExt = (idx, buy, look) => {
+      const a0 = A[idx] || 0, c0 = cs[idx];
+      for (let j = Math.max(0, idx - look); j < idx; j++) {
+        if (buy ? cs[j].l < c0.l - 0.15 * a0 : cs[j].h > c0.h + 0.15 * a0) return false;
+      }
+      return true;
+    };
     for (let i = 0; i < n; i++) {
       const close = cs[i].t + step; let k = '';
       for (const x of S) { while (x.e < x.cs.length && x.cs[x.e].t + x.ms <= close) x.e++; k += x.e + '|'; }
@@ -323,36 +345,53 @@
         key = k; aRef = 0;
         lv = S.flatMap(x => { if (x.e < 40) return []; const a = x.at[x.e - 1]; if (!(a > 0)) return []; if (!aRef) aRef = a; return keyLevels(x.cs.slice(Math.max(0, x.e - 300), x.e), a, x.tf); }).filter(L => L.score >= minScore);
       }
-      /* trend filter: only trade WITH the 1H move of the last ~5 days (counter-trend reversals were the losing group in backtests) */
-      let tdir = 0; if (o.trend !== false) { const x = S[0]; if (x && x.e > 125) tdir = Math.sign(x.cs[x.e - 1].c - x.cs[x.e - 121].c); } TD[i] = tdir;
+      /* shorter 1H trend context (~48h) for scoring & optional strict filter; default allows high-precision turning points on both sides */
+      let tdir = 0; { const x = S[0]; if (x && x.e > 50) tdir = Math.sign(x.cs[x.e - 1].c - x.cs[x.e - 49].c); } TD[i] = tdir;
       const a = A[i]; if (!(a > 0) || !lv.length) continue;
-      const c = cs[i], r = c.h - c.l; if (!(r >= 0.5 * a)) continue;
+      const c = cs[i], pv = cs[i - 1], r = c.h - c.l; if (!(r >= 0.45 * a)) continue;
       if (i - last < gap) continue;
-      const tol = Math.max(0.15 * a, 0.03 * (aRef || a)), deep = Math.max(1.5 * a, 0.25 * (aRef || a));
+      const tol = Math.max(0.12 * a, 0.025 * (aRef || a));
+      const deep = Math.min(Math.max(1.8 * a, 0.14 * (aRef || a)), 3.2 * a);
+      let best = null;
       for (const L of lv) {
-        const buy = L.type === 'V'; if (tdir && (buy ? tdir < 0 : tdir > 0)) continue;
-        const touched = buy ? c.l <= L.p + tol && c.l >= L.p - deep : c.h >= L.p - tol && c.h <= L.p + deep;
-        const back = buy ? c.c > L.p && c.c > c.o : c.c < L.p && c.c < c.o;
-        const wick = buy ? Math.min(c.o, c.c) - c.l : c.h - Math.max(c.o, c.c);
-        if (!touched || !back || wick < 0.4 * r) continue;
+        const buy = L.type === 'V';
+        if (strictTrend && tdir && (buy ? tdir < 0 : tdir > 0)) continue;
         const side = buy ? 'BUY' : 'SELL';
-        if (lastLv.some(q => q.side === side && Math.abs(q.p - L.p) < 0.3 * (aRef || a) && i - q.i < (o.relevel || 40))) continue;
-        out.push({ i, t: c.t, side, price: c.c, level: L.p, ktf: L.tf, touches: L.touches, score: L.score, big: L.score >= 8 || L.tf !== '1H' });
-        lastLv.push({ side, p: L.p, i }); last = i; break;
+        if (lastLv.some(q => q.side === side && Math.abs(q.p - L.p) < 0.25 * (aRef || a) && i - q.i < (o.relevel || 40))) continue;
+        const touched = buy ? c.l <= L.p + tol && c.l >= L.p - deep : c.h >= L.p - tol && c.h <= L.p + deep;
+        const wick = buy ? Math.min(c.o, c.c) - c.l : c.h - Math.max(c.o, c.c);
+        const closePos = buy ? (c.c - c.l) / r : (c.h - c.c) / r;
+        const backLevel = buy ? c.c > L.p : c.c < L.p;
+        /* Trigger A1: exact rejection pin-bar / wick right at the level on a local extreme */
+        const pinHit = touched && backLevel && wick >= 0.42 * r && closePos >= 0.55 && isLocalExt(i, buy, 3);
+        /* Trigger A2: 2-bar sweep-and-reclaim (previous bar swept the level, this bar snaps cleanly back past it) */
+        const prevTouched = pv && (buy ? pv.l <= L.p + tol && pv.l >= L.p - deep : pv.h >= L.p - tol && pv.h <= L.p + deep);
+        const reclaimBody = buy ? c.c > c.o && c.c > L.p && c.c > pv.c && (c.c - c.o) >= 0.42 * r : c.c < c.o && c.c < L.p && c.c < pv.c && (c.o - c.c) >= 0.42 * r;
+        const twoBar = !pinHit && prevTouched && reclaimBody && isLocalExt(i - 1, buy, 3) && (buy ? pv.l <= c.l : pv.h >= c.h);
+        if (!pinHit && !twoBar) continue;
+        const aligned = !tdir || (buy ? tdir > 0 : tdir < 0);
+        const rank = L.score + (aligned ? 1.5 : 0) + (pinHit ? 1 : 0) + (L.tf !== '1H' ? 1.5 : 0);
+        if (!best || rank > best.rank) {
+          best = { rank, sig: { i, t: c.t, side, price: c.c, level: L.p, ktf: L.tf, touches: L.touches, score: L.score, big: L.score >= 8 || L.tf !== '1H' || (aligned && pinHit && L.score >= 6) } };
+        }
       }
+      if (best) { out.push(best.sig); lastLv.push({ side: best.sig.side, p: best.sig.level, i }); last = i; }
     }
-    /* second trigger: a candle that takes out an old swing high/low with a long rejection wick and closes back inside (catches new tops/bottoms that have no level yet) */
+    /* second trigger: a candle that sweeps a recent swing high/low with a sharp rejection wick and closes back inside */
     try {
-      for (const w of sweeps(cs)) {
+      for (const w of sweeps(cs, { k: 2, look: 90 })) {
         const i = w.i; if (i < from) continue; const c = cs[i], r = c.h - c.l, a = A[i];
-        if (!(a > 0) || r < a || i - w.from < 10) continue;
-        const bsl = w.side === 'BSL', wk = bsl ? c.h - Math.max(c.o, c.c) : Math.min(c.o, c.c) - c.l;
-        if (wk < 0.55 * r || (bsl ? c.c >= c.o : c.c <= c.o)) continue;
-        if (TD[i] && (bsl ? TD[i] > 0 : TD[i] < 0)) continue;
-        out.push({ i, t: c.t, side: bsl ? 'SELL' : 'BUY', price: c.c, level: w.p, ktf: 'sweep', touches: 1, score: 5, big: r >= 1.8 * a });
+        if (!(a > 0) || r < 0.75 * a || i - w.from < 6) continue;
+        const bsl = w.side === 'BSL', buy = !bsl, wk = bsl ? c.h - Math.max(c.o, c.c) : Math.min(c.o, c.c) - c.l;
+        const closePos = bsl ? (c.h - c.c) / r : (c.c - c.l) / r;
+        const bodyOk = bsl ? c.c < c.o : c.c > c.o;
+        if (!((wk >= 0.5 * r && closePos >= 0.6) || (bodyOk && wk >= 0.42 * r))) continue;
+        if (!isLocalExt(i, buy, 4)) continue;
+        if (strictTrend && TD[i] && (bsl ? TD[i] > 0 : TD[i] < 0)) continue;
+        out.push({ i, t: c.t, side: bsl ? 'SELL' : 'BUY', price: c.c, level: w.p, ktf: 'sweep', touches: 1, score: 5, big: r >= 1.6 * a });
       }
     } catch (e) { /* keep level signals */ }
-    out.sort((x, y) => x.i - y.i || (x.ktf === 'sweep') - (y.ktf === 'sweep'));
+    out.sort((x, y) => x.i - y.i || (x.ktf === 'sweep') - (y.ktf === 'sweep') || y.score - x.score);
     const keep = []; let lk = -1e9;
     for (const q of out) { if (q.i - lk >= gap) { keep.push(q); lk = q.i; } }
     return keep;
@@ -443,7 +482,7 @@
 
   /* stop hunts: a wick takes out an earlier swing high/low (where stops sit) and the candle closes back inside */
   function sweeps(cs, o) {
-    o = o || {}; const k = 3, look = o.look || 90, n = cs.length, out = [];
+    o = o || {}; const k = o.k || 3, look = o.look || 90, n = cs.length, out = [];
     for (let i = k; i < n - 1; i++) {
       let hi = i < n - k, lo = i < n - k;
       for (let j = 1; j <= k && (hi || lo); j++) { if (i + j >= n) { hi = lo = false; break; } if (cs[i].h <= cs[i - j].h || cs[i].h <= cs[i + j].h) hi = false; if (cs[i].l >= cs[i - j].l || cs[i].l >= cs[i + j].l) lo = false; }

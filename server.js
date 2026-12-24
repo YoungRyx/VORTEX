@@ -404,7 +404,25 @@ let marks = [];
 try { const j = JSON.parse(fs.readFileSync(MARKS_FILE, 'utf8')); if (Array.isArray(j)) marks = j.filter(m => m && m.id && m.sym && (m.side === 'BUY' || m.side === 'SELL') && isFinite(+m.price) && isFinite(+m.t)); } catch (e) { /* none yet */ }
 function saveMarks() { try { fs.mkdirSync(path.dirname(MARKS_FILE), { recursive: true }); const tmp = MARKS_FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(marks.slice(0, 5000))); fs.renameSync(tmp, MARKS_FILE); } catch (e) { console.error('marks save failed:', e.message); } try { gistPush(); } catch (e) { /* later */ } }
 const MARK_SYMS = ['XAUUSD'];
-const MARK_GAP = Math.max(5, +process.env.MARK_COOLDOWN_MIN || 20) * 60000;
+const MARK_GAP = Math.max(5, +process.env.MARK_COOLDOWN_MIN || 60) * 60000;
+/* fewer arrows: strong levels only, one an hour at most, the same level not again for 4 hours */
+const MARK_RULE = { gap: Math.round(MARK_GAP / 60000), relevel: 240, minScore: 8 };
+/* confirm candle: within 5 closed candles, a close beyond the signal candle's high (BUY) / low (SELL) before its other end breaks. Decided once, never changed. */
+function confirmMarks(sym, m1) {
+  const closed = m1.slice(0, -1); let changed = false;
+  for (const m of marks) {
+    if (m.sym !== sym || m.conf !== undefined) continue;
+    const i = closed.findIndex(c => c.t === m.t); if (i < 0) continue;
+    const s = closed[i], buy = m.side === 'BUY', next = closed.slice(i + 1, i + 6);
+    for (const c of next) {
+      if (buy ? c.c > s.h : c.c < s.l) { m.conf = c.t; break; }
+      if (buy ? c.l < s.l : c.h > s.h) { m.conf = 0; break; }
+    }
+    if (m.conf === undefined && next.length === 5) m.conf = 0;
+    if (m.conf !== undefined) changed = true;
+  }
+  if (changed) saveMarks();
+}
 const lastSeen = {}; const markScan = { last: 0, err: '', info: {} }; const BOOT_AT = Date.now();
 function markText(m) { return 'VORTEX ' + (m.side === 'BUY' ? '🟢 BUY ' : '🔴 SELL ') + m.sym + '\nPrice: ' + fp(m.price) + '\nKey level: ' + fp(m.level) + ' (' + m.ktf + ', turned ' + m.touches + 'x)' + (m.big ? '\nBIG REVERSAL' : '') + '\nReal time, 1m close. Analysis only.'; }
 /* ---- trades the owner took, entered by hand in the admin panel ---- */
@@ -538,6 +556,7 @@ async function scanMarks() {
       /* gold: wait up to 3 minutes after a start for the spot feed / calibration, then go on regardless so the scan can never stall */
       if (sym === 'XAUUSD' && crypto && !(GOLD.pyth && Date.now() - GOLD.pyth < 120000) && TD_KEY && process.env.GOLD_CALIBRATE !== '0' && !process.env.GOLD_OFFSET && !GOLD.t && fxOpenNow() && Date.now() - BOOT_AT < 180000) { markScan.info[sym] = 'waiting for gold calibration'; continue; }
       if (sym === 'XAUUSD' && goldTD() && m1[m1.length - 1].paxg) { markScan.info[sym] = 'real gold feed unavailable: ' + GOLD.err; continue; }
+      confirmMarks(sym, m1);
       const lastClosed = m1[m1.length - 2];                       // the newest candle that has finished
       if (!crypto && Date.now() - lastClosed.t > 6 * 60000) { markScan.info[sym] = 'stale feed'; continue; }   // stale feed: never signal on old data
       if (lastSeen[sym] === undefined) {
@@ -546,12 +565,12 @@ async function scanMarks() {
         try {
           const bs = []; for (const [tf, ms] of [['1H', 3600e3], ['4H', 14400e3], ['1D', 86400e3]]) bs.push({ tf, ms, cs: (await series(sym, tf)).slice(0, -1) });
           const long = mergeCs(await histCandles(sym), m1.slice(0, -1)); hist1m[sym] = long; markScan.info[sym] = 'rebuilt from ' + long.length + ' 1m candles (' + (long.length ? new Date(long[0].t).toISOString().slice(0, 10) : '-') + ' →), feed ' + (sym === 'XAUUSD' && !goldTD() ? (GOLD.pyth ? 'pyth' : 'paxg') : ACTIVE_MAP[sym][0]);
-          const sg0 = Engine.signals(long, bs, { gap: Math.round(MARK_GAP / 60000), relevel: 60 });
+          const sg0 = Engine.signals(long, bs, MARK_RULE);
           let add = 0; const newest = marks.reduce((x, m) => (m.sym === sym ? Math.max(x, m.t) : x), 0);
           for (const q of sg0) {
             if (q.t <= newest) continue;   // never insert arrows into history that is already recorded; only fill the gap after the last saved one
             if ((sym === 'XAUUSD' && !fxOpenNow(q.t)) || q.t < Date.now() - HIST_DAYS * 864e5 || marks.some(m => m.sym === sym && Math.abs(m.t - q.t) < 90e3 && m.side === q.side)) continue;
-            marks.push({ id: 'B' + q.t.toString(36) + sym.slice(0, 2), sym, side: q.side, price: q.price, t: q.t, at: q.t + 60000, adj: GOLD.t > 0 || goldTD() || sym !== 'XAUUSD', tf: '1m', level: q.level, ktf: q.ktf, touches: q.touches, score: q.score, big: q.big, backfill: true }); add++;
+            marks.push({ id: 'B' + q.t.toString(36) + sym.slice(0, 2), sym, side: q.side, price: q.price, t: q.t, at: q.t + 60000, adj: GOLD.t > 0 || goldTD() || sym !== 'XAUUSD', tf: '1m', level: q.level, ktf: q.ktf, touches: q.touches, score: q.score, big: q.score >= 12, backfill: true }); add++;
           }
           if (add) { marks.sort((a, b) => b.at - a.at); saveMarks(); console.log('marks rebuilt', sym, add, 'from', long.length, '1m candles'); resolveMarks().catch(() => {}); }
         } catch (e) { markScan.info[sym] = 'rebuild error: ' + scrub(e.message || String(e)); console.error('marks rebuild', sym, e.message); }
@@ -562,13 +581,13 @@ async function scanMarks() {
       if (!fresh.length) continue;
       const sets = []; for (const [tf, ms] of [['1H', 3600e3], ['4H', 14400e3], ['1D', 86400e3]]) sets.push({ tf, ms, cs: await series(sym, tf) });
       const closed = m1.slice(0, -1).slice(-480);
-      const sg = Engine.signals(closed, sets.map(x => ({ tf: x.tf, ms: x.ms, cs: x.cs.slice(0, -1) })), { gap: Math.round(MARK_GAP / 60000), relevel: 60 });
+      const sg = Engine.signals(closed, sets.map(x => ({ tf: x.tf, ms: x.ms, cs: x.cs.slice(0, -1) })), MARK_RULE);
       for (const q of sg) {
         if (!fresh.some(c => c.t === q.t)) continue;
         if (sym === 'XAUUSD' && !fxOpenNow(q.t)) continue;   // gold is shut at weekends; the backup PAXG feed keeps trading, so never signal on it then
         const side = q.side;
         if (marks.some(m => m.sym === sym && (Date.now() - m.at < MARK_GAP || (m.side === side && Math.abs(m.level - q.level) < 0.0005 * q.level && Date.now() - m.at < 4 * 3600e3)))) continue;
-        const m = { id: 'M' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4), sym, side, price: q.price, t: q.t, at: Date.now(), adj: GOLD.t > 0 || goldTD() || sym !== 'XAUUSD', tf: '1m', level: q.level, ktf: q.ktf, touches: q.touches, score: q.score, big: q.big };
+        const m = { id: 'M' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4), sym, side, price: q.price, t: q.t, at: Date.now(), adj: GOLD.t > 0 || goldTD() || sym !== 'XAUUSD', tf: '1m', level: q.level, ktf: q.ktf, touches: q.touches, score: q.score, big: q.score >= 12 };
         marks.unshift(m); saveMarks();
         tgSendLogged(markText(m)).catch(() => {});
         console.log('MARK', side, sym, q.price, 'level', q.level, q.ktf);
