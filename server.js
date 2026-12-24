@@ -139,8 +139,21 @@ function resample(a, sec) {
   for (const c of a) { const k = Math.floor(c.t / (sec * 1000)) * sec * 1000, x = out[out.length - 1]; if (x && x.t === k) { x.h = Math.max(x.h, c.h); x.l = Math.min(x.l, c.l); x.c = c.c; x.v += c.v; } else out.push({ t: k, o: c.o, h: c.h, l: c.l, c: c.c, v: c.v }); }
   return out.slice(1); // the first bucket is usually cut off
 }
-const goldRaw = base => { const [, size, ttl] = GOLD_RAW[base]; return cached('raw|' + base, fxOpenNow() ? ttl : 3600e3, () => tdFetch('XAU/USD', base, true, 1, size).then(a => { if (!a.length) throw new Error('no candles returned'); GOLD.err = ''; if (base === '1m') goldOffset(a).catch(() => {}); return a; }).catch(e => { GOLD.err = scrub(e.message || String(e)); throw e; })); };
-const goldOlder = () => cached('raw|5m', 3600e3, () => tdFetch('XAU/USD', '5m', true, 1, 5000));
+/* drop candles from when gold was shut: weekends, plus any 30 minutes or more where price did not move (holidays, dead feed) */
+function trading(a) {
+  const b = a.filter(c => fxOpenNow(c.t)); if (b.length < 3) return b;
+  let step = Infinity; for (let i = 1; i < Math.min(b.length, 50); i++) step = Math.min(step, b[i].t - b[i - 1].t);
+  if (step >= 864e5) return b;
+  const need = Math.max(2, Math.ceil(30 * 60000 / step)), out = [];
+  for (let i = 0; i < b.length;) {
+    let j = i, hi = -Infinity, lo = Infinity;
+    while (j < b.length) { const h = Math.max(hi, b[j].h), l = Math.min(lo, b[j].l); if (h - l > 0.00015 * b[j].c) break; hi = h; lo = l; j++; }
+    if (j - i >= need) i = j; else out.push(b[i++]);
+  }
+  return out;
+}
+const goldRaw = base => { const [, size, ttl] = GOLD_RAW[base]; return cached('raw|' + base, fxOpenNow() ? ttl : 3600e3, () => tdFetch('XAU/USD', base, true, 1, size).then(trading).then(a => { if (!a.length) throw new Error('no candles returned'); GOLD.err = ''; if (base === '1m') goldOffset(a).catch(() => {}); return a; }).catch(e => { GOLD.err = scrub(e.message || String(e)); throw e; })); };
+const goldOlder = () => cached('raw|5m', 3600e3, () => tdFetch('XAU/USD', '5m', true, 1, 5000).then(trading));
 /* the chart's last price ticks with PAXG, shifted to match the last real gold candle (no extra credits) */
 async function goldOffset(a) {
   if (!USE_BINANCE || a.length < 3) return;
@@ -157,7 +170,7 @@ async function goldTd(tf) {
     }
     return GOLD_SEC[tf] === 300 ? a : resample(a, GOLD_SEC[tf]);
   }
-  catch (e) { if (!USE_BINANCE) throw e; return (await binanceCandles('PAXGUSDT', tf)).map(c => Object.assign(c, { o: c.o + GOLD.off, h: c.h + GOLD.off, l: c.l + GOLD.off, c: c.c + GOLD.off, paxg: true })); } // chart stays up; the scanner will not signal on these
+  catch (e) { if (!USE_BINANCE) throw e; return (await binanceCandles('PAXGUSDT', tf)).filter(c => fxOpenNow(c.t)).map(c => Object.assign(c, { o: c.o + GOLD.off, h: c.h + GOLD.off, l: c.l + GOLD.off, c: c.c + GOLD.off, paxg: true })); } // chart stays up; the scanner will not signal on these
 }
 const series = (sym, tf) => {
   if (sym === 'XAUUSD' && goldTD()) return cached(sym + '|' + tf, 5000, () => goldTd(tf)); const [p, s] = ACTIVE_MAP[sym]; return cached(sym + '|' + tf, p === 'binance' || p === 'oanda' ? 3000 : TD_TTL[tf], () => (p === 'binance' ? (sym === 'XAUUSD' && PYTH_ON ? pythCandles(tf).then(a => { GOLD.pyth = Date.now(); GOLD.t = GOLD.t || Date.now(); return a; }).catch(e => { GOLD.pyth = 0; GOLD.err = scrub(e.message || String(e)); return binanceCandles(s, tf).then(goldAdj); }) : binanceCandles(s, tf).then(a => (sym === 'XAUUSD' ? goldAdj(a) : a))).catch(e => { if (TD_FALLBACK[sym] && TD_KEY) return tdCandles(TD_FALLBACK[sym], tf, true); throw e; }) : p === 'oanda' ? oandaCandles(s, tf) : tdCandles(s, tf, FOCUS.includes(sym))).then(a => { if (!a.length) throw new Error('no candles returned'); return a; })); };

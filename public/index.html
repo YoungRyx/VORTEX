@@ -465,6 +465,7 @@ const chg=s=>(Q[s].price/Q[s].ref-1)*100;
 let tickN=0,LBUSY=false,lastAll=Date.now(),lastRetry=Date.now();
 function applyPrice(s,p){const q=Q[s],now=Date.now();q.price=p;q.spark[q.spark.length-1]=p;
  TFS.forEach(([tf,m])=>{const a=CC[s+'|'+tf];if(!a||!a.length)return;let l=a[a.length-1];const st=m*60000;
+  if(s==='XAUUSD'&&LIVE&&now-(l.t+st)>20*60000)return;
   if(now>=l.t+st){a.push({t:now<l.t+2*st?l.t+st:Math.floor(now/st)*st,o:l.c,h:p,l:p,c:p,v:0});a.shift();l=a[a.length-1]}
   l.c=p;l.h=Math.max(l.h,p);l.l=Math.min(l.l,p)})}
 function afterTick(){try{evalAlerts()}catch(e){}ACTIVE.forEach(c=>c.redraw());paintQuotes();TH.forEach(f=>{try{f()}catch(e){}});paintLiveBar()}
@@ -788,7 +789,7 @@ class SChart{
   /* long / short arrows: on the live site only signals SAVED by the server are drawn (fixed time and price), so an arrow can never move or vanish. Offline preview computes its own. */
   if(LIVE)this.isg=[];if(!LIVE&&!mini&&window.Engine&&Engine.signals&&len>40){const sk=sym+'|'+this.o.tf+'|'+len+'|'+cs[len-1].t;if(this.isk!==sk){this.isk=sk;this.isg=[];try{const sets=[['1H',60],['4H',240],['1D',1440]].map(([tf,m])=>({tf,ms:m*60000,cs:getCandles(sym,tf)})).filter(x=>x.cs&&x.cs.length>60);if(sets.length){const off=Math.max(0,len-400),sl=cs.slice(off,len-1);this.isg=Engine.signals(sl,sets,{}).map(x=>Object.assign(x,{i:x.i+off}))}}catch(e){this.isg=[]}}}
   if(!mini){
-   const stp=tfm(this.o.tf)*60000,all=(this.isg||[]).slice();(MARKS||[]).slice().reverse().forEach(m=>{if(m.sym!==sym||m.t<cs[0].t||mini)return;const at=m.tf==='5m'&&stp<300000?m.t+300000-stp:m.t,ix=Math.floor(this.tIdx(at));if(all.some(q=>q.side===m.side&&q.i===ix))return;/* oldest first: a newer signal never replaces an older arrow */if(m.kind==='level'){const k=all.findIndex(q=>q.side===m.side&&q.i===ix);if(k>=0)all.splice(k,1)}all.push({i:ix,t:at,lvl:m.kind==='level',side:m.side,price:m.price,big:m.big,conf:m.conf,live:m.at})});
+   const stp=tfm(this.o.tf)*60000,all=(this.isg||[]).slice();(MARKS||[]).slice().reverse().forEach(m=>{if(m.sym!==sym||m.t<cs[0].t||mini)return;const at=m.tf==='5m'&&stp<300000?m.t+300000-stp:m.t,ix=Math.floor(this.tIdx(at));if(!cs[ix]||at-cs[ix].t>Math.max(stp,300000)*3)return;if(all.some(q=>q.side===m.side&&q.i===ix))return;/* oldest first: a newer signal never replaces an older arrow */if(m.kind==='level'){const k=all.findIndex(q=>q.side===m.side&&q.i===ix);if(k>=0)all.splice(k,1)}all.push({i:ix,t:at,lvl:m.kind==='level',side:m.side,price:m.price,big:m.big,conf:m.conf,live:m.at})});
    const now=Date.now();(this.ind.auto===false?[]:all).forEach(m=>{const ix=m.i;if(ix<i0-1||ix>i1+1||ix>=len||ix<0||m.t<cs[0].t)return;const c=cs[ix],buy=m.side==='BUY',x=X(ix),col=buy?'#35d07f':'#ff4d5e',sz=Math.max(6,Math.min(10,bw*.9))*(m.lvl?1.35:1),yb=buy?Y(Math.min(c.l,m.price))+sz*1.9:Y(Math.max(c.h,m.price))-sz*1.9;
     const dead=false;
     g.save();if(dead){g.strokeStyle='rgba(170,170,170,.55)';g.lineWidth=1.2;g.beginPath()}else{g.fillStyle=col;g.beginPath()}if(buy){g.moveTo(x,yb-sz*1.1);g.lineTo(x-sz,yb+sz*.8);g.lineTo(x+sz,yb+sz*.8)}else{g.moveTo(x,yb+sz*1.1);g.lineTo(x-sz,yb-sz*.8);g.lineTo(x+sz,yb-sz*.8)}g.closePath();if(dead)g.stroke();else g.fill();g.restore();if(dead)return;
