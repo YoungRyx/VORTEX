@@ -491,5 +491,35 @@
     }
     return out.sort((a, b) => a.i - b.i);
   }
-  return { evaluate, dol, plan, reversals, sweeps, keyLevels, signals, DOL_TF, atr, msLevels, msnrMap, storyline, MIN_SCORE, MODES, STYLES };
+  /* LEVEL entries: yesterday's high and low, known before the day starts. First touch of each between 07:00 and 17:00 UTC,
+     then a confirm candle within 5 closed candles (closes beyond the touch candle and back on the right side of the level). */
+  const tradeDay = t => Math.floor((t + 2 * 3600e3) / 864e5);   // a gold day starts 22:00 UTC
+  function prevDay(h1, now) {
+    const today = tradeDay(now); let d = null, h = -Infinity, l = Infinity, n = 0;
+    for (let i = h1.length - 1; i >= 0; i--) {
+      const k = tradeDay(h1[i].t); if (k >= today) continue;
+      if (d !== null && k !== d) { if (n >= 6) break; d = null; h = -Infinity; l = Infinity; n = 0; }   // skip weekend stubs
+      d = k; h = Math.max(h, h1[i].h); l = Math.min(l, h1[i].l); n++;
+    }
+    return n >= 6 ? { h, l } : null;
+  }
+  function levelSignals(cs, h1) {
+    const out = []; if (!cs || cs.length < 2) return out;
+    const last = cs[cs.length - 1].t, today = tradeDay(last), pd = prevDay(h1 || [], last); if (!pd) return out;
+    for (const [name, v] of [['yesterday high', pd.h], ['yesterday low', pd.l]]) {
+      for (let i = 1; i < cs.length; i++) {
+        const c = cs[i], hr = new Date(c.t).getUTCHours();
+        if (tradeDay(c.t) !== today || hr < 7 || hr >= 17 || c.h < v || c.l > v) continue;
+        const above = cs[i - 1].c > v;
+        for (let m = i + 1; m <= i + 5 && m < cs.length; m++) {
+          const x = cs[m];
+          if (above ? x.c > c.h && x.c > v : x.c < c.l && x.c < v) { out.push({ i: m, t: x.t, side: above ? 'BUY' : 'SELL', price: x.c, level: v, ktf: name }); break; }
+        }
+        break;   // one try per level per day
+      }
+    }
+    return out.sort((a, b) => a.t - b.t);
+  }
+
+  return { prevDay, levelSignals, evaluate, dol, plan, reversals, sweeps, keyLevels, signals, DOL_TF, atr, msLevels, msnrMap, storyline, MIN_SCORE, MODES, STYLES };
 });

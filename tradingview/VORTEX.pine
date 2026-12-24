@@ -316,10 +316,8 @@ alertcondition(confBuy,  "VORTEX BUY confirmed",  "VORTEX BUY confirmed {{ticker
 alertcondition(confSell, "VORTEX SELL confirmed", "VORTEX SELL confirmed {{ticker}} {{interval}} @ {{close}}")
 
 // ───────── drawing ─────────
-plotshape(sigBuy and not sigBig,  "BUY",      shape.triangleup,   location.belowbar, colUp, size=size.small)
-plotshape(sigSell and not sigBig, "SELL",     shape.triangledown, location.abovebar, colDn, size=size.small)
-plotshape(sigBuy and sigBig,      "BIG BUY",  shape.triangleup,   location.belowbar, colUp, size=size.normal, text="BIG", textcolor=colUp)
-plotshape(sigSell and sigBig,     "BIG SELL", shape.triangledown, location.abovebar, colDn, size=size.normal, text="BIG", textcolor=colDn)
+plotshape(sigBuy,  "BUY",  shape.triangleup,   location.belowbar, colUp, size=size.tiny)
+plotshape(sigSell, "SELL", shape.triangledown, location.abovebar, colDn, size=size.tiny)
 
 alertcondition(sigBuy,  "VORTEX BUY",  "VORTEX BUY {{ticker}} {{interval}} @ {{close}}")
 alertcondition(sigSell, "VORTEX SELL", "VORTEX SELL {{ticker}} {{interval}} @ {{close}}")
@@ -345,3 +343,58 @@ var table tb = table.new(position.top_right, 1, 1, bgcolor=color.new(color.black
 if barstate.islast and showTable
     string txt = lastDir == 0 ? "VORTEX · WATCHING" : "VORTEX · LAST " + (lastDir == 1 ? "BUY" : "SELL") + " · " + str.tostring(bar_index - lastSig) + " bars ago"
     table.cell(tb, 0, 0, txt, text_color=lastDir == 1 ? colUp : lastDir == -1 ? colDn : color.gray, text_size=size.small)
+
+// ───────── LEVEL entries: yesterday's high and low (use on the 5m chart) ─────────
+[pdh, pdl] = request.security(syminfo.tickerid, "D", [high[1], low[1]], lookahead=barmerge.lookahead_on)
+bool newDay = timeframe.change("D")
+bool inSess = hour(time, "UTC") >= 7 and hour(time, "UTC") < 17
+var bool usedH = false
+var bool usedL = false
+var int tH = na
+var int tL = na
+var float hHi = na
+var float hLo = na
+var bool hAbove = false
+var float lHi = na
+var float lLo = na
+var bool lAbove = false
+bool lvlBuy = false
+bool lvlSell = false
+if newDay
+    usedH := false
+    usedL := false
+    tH := na
+    tL := na
+if barstate.isconfirmed
+    if not na(tH) and bar_index > tH
+        if hAbove ? close > hHi and close > pdh : close < hLo and close < pdh
+            lvlBuy := hAbove
+            lvlSell := not hAbove
+            tH := na
+        else if bar_index - tH >= 5
+            tH := na
+    if not na(tL) and bar_index > tL
+        if lAbove ? close > lHi and close > pdl : close < lLo and close < pdl
+            lvlBuy := lvlBuy or lAbove
+            lvlSell := lvlSell or not lAbove
+            tL := na
+        else if bar_index - tL >= 5
+            tL := na
+    if not usedH and inSess and high >= pdh and low <= pdh
+        usedH := true
+        tH := bar_index
+        hHi := high
+        hLo := low
+        hAbove := close[1] > pdh
+    if not usedL and inSess and high >= pdl and low <= pdl
+        usedL := true
+        tL := bar_index
+        lHi := high
+        lLo := low
+        lAbove := close[1] > pdl
+plot(pdh, "Yesterday high", color=colDn, linewidth=2, style=plot.style_linebr)
+plot(pdl, "Yesterday low",  color=colUp, linewidth=2, style=plot.style_linebr)
+plotshape(lvlBuy,  "LEVEL BUY",  shape.triangleup,   location.belowbar, colUp, size=size.normal, text="LEVEL", textcolor=colUp)
+plotshape(lvlSell, "LEVEL SELL", shape.triangledown, location.abovebar, colDn, size=size.normal, text="LEVEL", textcolor=colDn)
+alertcondition(lvlBuy,  "VORTEX LEVEL BUY",  "VORTEX LEVEL BUY {{ticker}} @ {{close}}")
+alertcondition(lvlSell, "VORTEX LEVEL SELL", "VORTEX LEVEL SELL {{ticker}} @ {{close}}")

@@ -436,7 +436,7 @@ function confirmMarks(sym, bars, tf) {
   if (changed) saveMarks();
 }
 const lastSeen = {}; const markScan = { last: 0, err: '', info: {} }; const BOOT_AT = Date.now();
-function markText(m) { return 'VORTEX ' + (m.side === 'BUY' ? '🟢 BUY ' : '🔴 SELL ') + m.sym + '\nPrice: ' + fp(m.price) + '\nKey level: ' + fp(m.level) + ' (' + m.ktf + ', turned ' + m.touches + 'x)' + (m.big ? '\nBIG REVERSAL' : '') + '\nReal time, ' + (m.tf || '1m') + ' close. Analysis only.'; }
+function markText(m) { return 'VORTEX ' + (m.kind === 'level' ? '⭐ LEVEL ' : '') + (m.side === 'BUY' ? '🟢 BUY ' : '🔴 SELL ') + m.sym + '\nPrice: ' + fp(m.price) + (m.kind === 'level' ? '\nConfirmed at ' + m.ktf + ': ' + fp(m.level) : '\nKey level: ' + fp(m.level) + ' (' + m.ktf + ', turned ' + m.touches + 'x)' + (m.big ? '\nBIG REVERSAL' : '')) + '\nReal time, ' + (m.tf || '1m') + ' close. Analysis only.'; }
 /* ---- trades the owner took, entered by hand in the admin panel ---- */
 const TRADES_FILE = process.env.TRADES_FILE || path.join(__dirname, 'data', 'trades.json');
 let trades = [];
@@ -579,7 +579,7 @@ async function scanMarks() {
           const bs = []; for (const [tf, ms] of [['1H', 3600e3], ['4H', 14400e3], ['1D', 86400e3]]) bs.push({ tf, ms, cs: (await series(sym, tf)).slice(0, -1) });
           const long = mergeCs(await histCandles(sym), m1.slice(0, -1)); hist1m[sym] = long; markScan.info[sym] = 'rebuilt from ' + long.length + ' 1m candles (' + (long.length ? new Date(long[0].t).toISOString().slice(0, 10) : '-') + ' →), feed ' + (sym === 'XAUUSD' && !goldTD() ? (GOLD.pyth ? 'pyth' : 'paxg') : ACTIVE_MAP[sym][0]);
           const sg0 = Engine.signals(to5(long).filter(c => c.t + SIG_MS <= Date.now()), bs, MARK_RULE);
-          let add = 0; const newest = marks.reduce((x, m) => (m.sym === sym ? Math.max(x, m.t) : x), 0);
+          let add = 0; const newest = marks.reduce((x, m) => (m.sym === sym && m.kind !== 'level' ? Math.max(x, m.t) : x), 0);
           for (const q of sg0) {
             if (q.t <= newest) continue;   // never insert arrows into history that is already recorded; only fill the gap after the last saved one
             if ((sym === 'XAUUSD' && !fxOpenNow(q.t)) || q.t < Date.now() - HIST_DAYS * 864e5 || marks.some(m => m.sym === sym && Math.abs(m.t - q.t) < SIG_MS * 1.5 && m.side === q.side)) continue;
@@ -599,11 +599,21 @@ async function scanMarks() {
         if (!fresh.some(c => c.t === q.t)) continue;
         if (sym === 'XAUUSD' && !fxOpenNow(q.t)) continue;   // gold is shut at weekends; the backup PAXG feed keeps trading, so never signal on it then
         const side = q.side;
-        if (marks.some(m => m.sym === sym && (Date.now() - m.at < MARK_GAP || (m.side === side && Math.abs(m.level - q.level) < 0.0005 * q.level && Date.now() - m.at < 4 * 3600e3)))) continue;
+        if (marks.some(m => m.sym === sym && m.kind !== 'level' && (Date.now() - m.at < MARK_GAP || (m.side === side && Math.abs(m.level - q.level) < 0.0005 * q.level && Date.now() - m.at < 4 * 3600e3)))) continue;
         const m = { id: 'M' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4), sym, side, price: q.price, t: q.t, at: Date.now(), adj: GOLD.t > 0 || goldTD() || sym !== 'XAUUSD', tf: SIG_TF, level: q.level, ktf: q.ktf, touches: q.touches, score: q.score, big: q.score >= 12 };
         marks.unshift(m); saveMarks();
         tgSendLogged(markText(m)).catch(() => {});
         console.log('MARK', side, sym, q.price, 'level', q.level, q.ktf);
+      }
+      /* LEVEL entries (yesterday's high / low), always read from 5-minute candles */
+      const b5 = (SIG_TF === '5m' ? bars : await series(sym, '5m')).slice(0, -1).slice(-320);
+      for (const q of Engine.levelSignals(b5, sets[0].cs)) {
+        if (Date.now() - q.t > 300000 + 4 * 60000 || !fxOpenNow(q.t)) continue;
+        if (marks.some(m => m.sym === sym && m.kind === 'level' && m.ktf === q.ktf && Math.abs(m.t - q.t) < 20 * 3600e3)) continue;
+        const m = { id: 'L' + Date.now().toString(36) + q.side, sym, kind: 'level', side: q.side, price: q.price, t: q.t, at: Date.now(), adj: GOLD.t > 0 || goldTD(), tf: '5m', level: q.level, ktf: q.ktf, touches: 1, score: 12, big: true, conf: q.t };
+        marks.unshift(m); saveMarks();
+        tgSendLogged(markText(m)).catch(() => {});
+        console.log('LEVEL', q.side, sym, q.price, q.ktf, q.level);
       }
     } catch (e) { markScan.err = scrub(e.message || String(e)); markScan.info[sym] = 'error: ' + markScan.err; console.error('mark scan', sym, markScan.err); }
   }
