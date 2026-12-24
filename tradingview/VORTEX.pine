@@ -16,7 +16,7 @@ showLvl   = input.bool(true, "Draw key levels", group=g1)
 g2 = "Signals"
 gapBars   = input.int(6,  "Min bars between arrows", minval=1, group=g2)
 relevel   = input.int(40, "Don't re-signal same level for (bars)", minval=1, group=g2)
-useTrend  = input.bool(false, "Strict trend filter (trade with 1H trend only)", group=g2, tooltip="OFF (default): catches high-precision reversals at key levels & sweeps on both sides. ON: only arrows aligned with the last ~48 hours of 1H movement.")
+useTrend  = input.bool(true, "Trend filter (trade with the 1H trend only)", group=g2, tooltip="Backtests: counter-trend reversals were the losing group. ON = fewer arrows, only in the direction of the last ~5 days of 1H movement.")
 useSweep  = input.bool(true, "Trigger B: swing sweep", group=g2)
 showTable = input.bool(true, "Show status box", group=g2)
 colUp = input.color(#35d07f, "BUY colour", group="Colours")
@@ -29,7 +29,6 @@ var array<int>   lvTf = array.new_int(0)    // which timeframe slot 0..2
 var array<float> lvS = array.new_float(0)   // sum of capped reactions
 var array<int>   lvN = array.new_int(0)     // touches
 var array<int>   lvL = array.new_int(0)     // htf bar counter of last touch
-var array<int>   lvF = array.new_int(0)     // flip count (0 = original, 1 = SBR/RBS flipped once)
 var array<int>   ctrs = array.from(0, 0, 0)
 var array<float> atrs = array.from(0.0, 0.0, 0.0)
 var array<float> tws  = array.new_float(3, 0.0)
@@ -58,33 +57,33 @@ if barstate.isfirst
 // ───────── higher-timeframe pivots (evaluated on the last CLOSED htf bar) ─────────
 f_piv() =>
     float a = ta.atr(14)
-    bool ph2 = high[2] > high[0] and high[2] > high[1] and high[2] > high[3] and high[2] > high[4]
-    bool pl2 = low[2] < low[0] and low[2] < low[1] and low[2] < low[3] and low[2] < low[4]
-    bool ph10 = high[10] > high[11] and high[10] > high[12] and high[10] > high[9] and high[10] > high[8]
-    bool pl10 = low[10] < low[11] and low[10] < low[12] and low[10] < low[9] and low[10] < low[8]
-    float lo2 = ta.lowest(low, 2)
-    float hi2 = ta.highest(high, 2)
-    float lo10 = ta.lowest(low, 10)
-    float hi10 = ta.highest(high, 10)
-    float lo2b = ta.lowest(low[8], 2)
-    float hi2b = ta.highest(high[8], 2)
-    float hAr = (high[2] - lo2) / a
-    float lAr = (hi2 - low[2]) / a
-    float hBr = (high[10] - lo10) / a
-    float lBr = (hi10 - low[10]) / a
-    float hBo = (high[10] - lo2b) / a
-    float lBo = (hi2b - low[10]) / a
-    float hA = ph2 and hAr >= 1.35 ? high[2] : na
-    float hAx = ph2 and hAr >= 1.35 ? hAr : na
-    float lA = pl2 and lAr >= 1.35 ? low[2] : na
-    float lAx = pl2 and lAr >= 1.35 ? lAr : na
-    float hB = ph10 and hBr >= 1.35 and hBo < 1.35 ? high[10] : na
-    float hBx = ph10 and hBr >= 1.35 and hBo < 1.35 ? hBr : na
-    float lB = pl10 and lBr >= 1.35 and lBo < 1.35 ? low[10] : na
-    float lBx = pl10 and lBr >= 1.35 and lBo < 1.35 ? lBr : na
+    bool ph3 = high[3] > high[0] and high[3] > high[1] and high[3] > high[2] and high[3] > high[4] and high[3] > high[5] and high[3] > high[6]
+    bool pl3 = low[3] < low[0] and low[3] < low[1] and low[3] < low[2] and low[3] < low[4] and low[3] < low[5] and low[3] < low[6]
+    bool ph12 = high[12] > high[13] and high[12] > high[14] and high[12] > high[15] and high[12] > high[11] and high[12] > high[10] and high[12] > high[9]
+    bool pl12 = low[12] < low[13] and low[12] < low[14] and low[12] < low[15] and low[12] < low[11] and low[12] < low[10] and low[12] < low[9]
+    float lo3 = ta.lowest(low, 3)
+    float hi3 = ta.highest(high, 3)
+    float lo12 = ta.lowest(low, 12)
+    float hi12 = ta.highest(high, 12)
+    float lo3b = ta.lowest(low[9], 3)
+    float hi3b = ta.highest(high[9], 3)
+    float hAr = (high[3] - lo3) / a
+    float lAr = (hi3 - low[3]) / a
+    float hBr = (high[12] - lo12) / a
+    float lBr = (hi12 - low[12]) / a
+    float hBo = (high[12] - lo3b) / a
+    float lBo = (hi3b - low[12]) / a
+    float hA = ph3 and hAr >= 1.5 ? high[3] : na
+    float hAx = ph3 and hAr >= 1.5 ? hAr : na
+    float lA = pl3 and lAr >= 1.5 ? low[3] : na
+    float lAx = pl3 and lAr >= 1.5 ? lAr : na
+    float hB = ph12 and hBr >= 1.5 and hBo < 1.5 ? high[12] : na
+    float hBx = ph12 and hBr >= 1.5 and hBo < 1.5 ? hBr : na
+    float lB = pl12 and lBr >= 1.5 and lBo < 1.5 ? low[12] : na
+    float lBx = pl12 and lBr >= 1.5 and lBo < 1.5 ? lBr : na
     [time[1], a[1], close[1], hA[1], hAx[1], hB[1], hBx[1], lA[1], lAx[1], lB[1], lBx[1]]
 
-float mom = request.security(syminfo.tickerid, tf0, close[1] - close[49], lookahead=barmerge.lookahead_on)
+float mom = request.security(syminfo.tickerid, tf0, close[1] - close[121], lookahead=barmerge.lookahead_on)
 int tdir = useTrend and not na(mom) ? (mom > 0 ? 1 : mom < 0 ? -1 : 0) : 0
 
 [t0, a0, c0, hA0, hAr0, hB0, hBr0, lA0, lAr0, lB0, lBr0] = request.security(syminfo.tickerid, tf0, f_piv(), lookahead=barmerge.lookahead_on)
@@ -96,7 +95,7 @@ f_add(int ti, int ty, float p, float r, float a, int ctr) =>
         int found = -1
         if array.size(lvP) > 0
             for j = 0 to array.size(lvP) - 1
-                if array.get(lvTf, j) == ti and array.get(lvT, j) == ty and math.abs(array.get(lvP, j) - p) <= 0.35 * a
+                if array.get(lvTf, j) == ti and array.get(lvT, j) == ty and math.abs(array.get(lvP, j) - p) <= 0.4 * a
                     found := j
         if found >= 0
             int n0 = array.get(lvN, found)
@@ -111,7 +110,6 @@ f_add(int ti, int ty, float p, float r, float a, int ctr) =>
             array.push(lvS, math.min(r, 5.0))
             array.push(lvN, 1)
             array.push(lvL, ctr)
-            array.push(lvF, 0)
             if array.size(lvP) > 45
                 array.remove(lvP, 0)
                 array.remove(lvT, 0)
@@ -119,7 +117,6 @@ f_add(int ti, int ty, float p, float r, float a, int ctr) =>
                 array.remove(lvS, 0)
                 array.remove(lvN, 0)
                 array.remove(lvL, 0)
-                array.remove(lvF, 0)
     true
 
 f_update(int ti, float a, float cl, float hA, float hAr, float hB, float hBr, float lA, float lAr, float lB, float lBr) =>
@@ -133,18 +130,12 @@ f_update(int ti, float a, float cl, float hA, float hAr, float hB, float hBr, fl
                 float p = array.get(lvP, i)
                 int ty = array.get(lvT, i)
                 if (ty == 1 and cl > p + 0.2 * a) or (ty == -1 and cl < p - 0.2 * a)
-                    if array.get(lvF, i) == 0
-                        array.set(lvT, i, -ty)
-                        array.set(lvF, i, 1)
-                        array.set(lvL, i, ctr)
-                    else
-                        array.remove(lvP, i)
-                        array.remove(lvT, i)
-                        array.remove(lvTf, i)
-                        array.remove(lvS, i)
-                        array.remove(lvN, i)
-                        array.remove(lvL, i)
-                        array.remove(lvF, i)
+                    array.remove(lvP, i)
+                    array.remove(lvT, i)
+                    array.remove(lvTf, i)
+                    array.remove(lvS, i)
+                    array.remove(lvN, i)
+                    array.remove(lvL, i)
             i := i - 1
         f_add(ti, 1, hA, hAr, a, ctr)
         f_add(ti, 1, hB, hBr, a, ctr)
@@ -155,20 +146,15 @@ f_update(int ti, float a, float cl, float hA, float hAr, float hB, float hBr, fl
 f_score(int i) =>
     int ti = array.get(lvTf, i)
     float age = math.min(1.0, (array.get(ctrs, ti) - array.get(lvL, i)) / 300.0)
-    array.get(lvS, i) + 1.5 * (array.get(lvN, i) - 1) + array.get(tws, ti) + (array.get(lvF, i) > 0 ? 0.8 : 0.0) - 1.0 * age
+    array.get(lvS, i) + 1.5 * (array.get(lvN, i) - 1) + array.get(tws, ti) - 2.0 * age
 
 // ───────── chart-timeframe values ─────────
 float atrC = ta.atr(14)
 float rng = high - low
-float prevRng = high[1] - low[1]
-float hi3Prev = ta.highest(high[1], 3)
-float lo3Prev = ta.lowest(low[1], 3)
-float hi4Prev = ta.highest(high[1], 4)
-float lo4Prev = ta.lowest(low[1], 4)
-bool chPH = high[2] > high[0] and high[2] > high[1] and high[2] > high[3] and high[2] > high[4]
-bool chPL = low[2] < low[0] and low[2] < low[1] and low[2] < low[3] and low[2] < low[4]
-float chPHv = high[2]
-float chPLv = low[2]
+bool chPH = high[3] > high[0] and high[3] > high[1] and high[3] > high[2] and high[3] > high[4] and high[3] > high[5] and high[3] > high[6]
+bool chPL = low[3] < low[0] and low[3] < low[1] and low[3] < low[2] and low[3] < low[4] and low[3] < low[5] and low[3] < low[6]
+float chPHv = high[3]
+float chPLv = low[3]
 bool ok0 = secs(tf0) >= secs(timeframe.period)
 bool ok1 = secs(tf1) >= secs(timeframe.period)
 bool ok2 = secs(tf2) >= secs(timeframe.period)
@@ -190,26 +176,21 @@ if barstate.isconfirmed
         f_update(2, a2, c2, hA2, hAr2, hB2, hBr2, lA2, lAr2, lB2, lBr2)
     if chPH
         array.push(shP, chPHv)
-        array.push(shI, bar_index - 2)
+        array.push(shI, bar_index - 3)
     if chPL
         array.push(slP, chPLv)
-        array.push(slI, bar_index - 2)
+        array.push(slI, bar_index - 3)
 
     // ── trigger B bookkeeping (always runs so swept pivots are removed) ──
     bool bSell = false
     bool bBuy = false
     float bLvl = na
-    float cPosSell = rng > 0 ? (high - close) / rng : 0.0
-    float cPosBuy  = rng > 0 ? (close - low) / rng : 0.0
-    float upWick = high - math.max(open, close)
-    float dnWick = math.min(open, close) - low
     int q = array.size(shP) - 1
     while q >= 0
         float p = array.get(shP, q)
         int age = bar_index - array.get(shI, q)
-        if age >= 3 and high > p
-            bool rejSell = (upWick >= 0.5 * rng and cPosSell >= 0.6) or (close < open and upWick >= 0.42 * rng)
-            if close < p and age <= 90 and age >= 6 and rng >= 0.75 * atrC and rejSell and high >= hi4Prev - 0.15 * atrC
+        if age >= 4 and high > p
+            if close < p and age <= 90 and age >= 10 and rng >= atrC and (high - math.max(open, close)) >= 0.55 * rng and close < open
                 bSell := true
                 bLvl := p
             array.remove(shP, q)
@@ -222,9 +203,8 @@ if barstate.isconfirmed
     while q >= 0
         float p = array.get(slP, q)
         int age = bar_index - array.get(slI, q)
-        if age >= 3 and low < p
-            bool rejBuy = (dnWick >= 0.5 * rng and cPosBuy >= 0.6) or (close > open and dnWick >= 0.42 * rng)
-            if close > p and age <= 90 and age >= 6 and rng >= 0.75 * atrC and rejBuy and low <= lo4Prev + 0.15 * atrC
+        if age >= 4 and low < p
+            if close > p and age <= 90 and age >= 10 and rng >= atrC and (math.min(open, close) - low) >= 0.55 * rng and close > open
                 bBuy := true
                 bLvl := p
             array.remove(slP, q)
@@ -234,12 +214,12 @@ if barstate.isconfirmed
             array.remove(slI, q)
         q := q - 1
 
-    // ── trigger A: key-level rejection (pin-bar or 2-bar sweep reclaim) ──
+    // ── trigger A: key-level rejection ──
     bool hit = false
-    if bar_index >= 20 and atrC > 0 and rng >= 0.45 * atrC and bar_index - lastSig >= gapBars and array.size(lvP) > 0
+    if bar_index >= 20 and atrC > 0 and rng >= 0.5 * atrC and bar_index - lastSig >= gapBars and array.size(lvP) > 0
         float aRef = array.get(atrs, 0) > 0 ? array.get(atrs, 0) : array.get(atrs, 1) > 0 ? array.get(atrs, 1) : array.get(atrs, 2) > 0 ? array.get(atrs, 2) : atrC
-        float tol = math.max(0.12 * atrC, 0.025 * aRef)
-        float deep = math.min(math.max(1.8 * atrC, 0.14 * aRef), 3.2 * atrC)
+        float tol = math.max(0.15 * atrC, 0.03 * aRef)
+        float deep = math.max(1.5 * atrC, 0.25 * aRef)
         for i = 0 to array.size(lvP) - 1
             if not hit
                 float sc = f_score(i)
@@ -248,19 +228,13 @@ if barstate.isconfirmed
                     bool trendOk = tdir == 0 or (buy ? tdir > 0 : tdir < 0)
                     float p = array.get(lvP, i)
                     bool touched = buy ? (low <= p + tol and low >= p - deep) : (high >= p - tol and high <= p + deep)
-                    bool back = buy ? close > p : close < p
-                    float wick = buy ? dnWick : upWick
-                    float cPos = buy ? cPosBuy : cPosSell
-                    bool extOk = buy ? low <= lo3Prev + 0.15 * atrC : high >= hi3Prev - 0.15 * atrC
-                    bool pinHit = touched and back and wick >= 0.42 * rng and cPos >= 0.55 and extOk
-                    bool pvTouched = buy ? (low[1] <= p + tol and low[1] >= p - deep) : (high[1] >= p - tol and high[1] <= p + deep)
-                    bool reclaim = buy ? (close > open and close > p and close > close[1] and (close - open) >= 0.42 * rng) : (close < open and close < p and close < close[1] and (open - close) >= 0.42 * rng)
-                    bool twoBar = not pinHit and pvTouched and reclaim and (buy ? low[1] <= low : high[1] >= high)
-                    if trendOk and (pinHit or twoBar)
+                    bool back = buy ? (close > p and close > open) : (close < p and close < open)
+                    float wick = buy ? math.min(open, close) - low : high - math.max(open, close)
+                    if trendOk and touched and back and wick >= 0.4 * rng
                         bool dup = false
                         if array.size(rlP) > 0
                             for k = 0 to array.size(rlP) - 1
-                                if array.get(rlSide, k) == (buy ? 1 : -1) and math.abs(array.get(rlP, k) - p) < 0.25 * aRef and bar_index - array.get(rlI, k) < relevel
+                                if array.get(rlSide, k) == (buy ? 1 : -1) and math.abs(array.get(rlP, k) - p) < 0.3 * aRef and bar_index - array.get(rlI, k) < relevel
                                     dup := true
                         if not dup
                             hit := true
@@ -281,7 +255,7 @@ if barstate.isconfirmed
         sigBuy := bBuy
         sigSell := bSell
         sigLvl := bLvl
-        sigBig := rng >= 1.6 * atrC
+        sigBig := rng >= 1.8 * atrC
         hit := true
 
     if hit
