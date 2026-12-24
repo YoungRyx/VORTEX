@@ -1004,9 +1004,8 @@ mount(){mountTerminals($('#t-home'));const SYMS=['XAUUSD'].filter(x=>AV().includ
  const pick=e=>{const r=e.target.closest('[data-sym]');if(r){cur=r.dataset.sym;paint();const T=TERMS.get($('#t-home'));if(T&&T.setSym)T.setSym(cur)}};
  $('#vx-board').addEventListener('click',pick);$('#vx-call').addEventListener('click',pick);
  paint();clearInterval(window.__vxt);window.__vxt=setInterval(paint,4000);setTimeout(paint,2000);
- fetch('/api/signals?limit=5000',{cache:'no-store'}).then(r=>r.json()).then(j=>{const l=j.signals||[],b=$('#vx-rec');if(!b)return;
-  if(!l.length){b.innerHTML='<div class="vh-card"><span class="vh-eye l"><i></i>Live · Record</span><div class="vh-v" style="font-size:44px;margin-top:14px">Starts now.</div><p class="vh-n">Every call is logged automatically with its level and time, then scored by fixed rules. Nothing is back-filled, edited or deleted.</p><a class="vh-b w" style="margin-top:18px" href="#/record">How it is scored</a></div>';return}
-  const st=sigStats(l);b.innerHTML=recordInner(l)}).catch(()=>{})}});
+ /* home shows the same self-reported trades as the Track record page (the automatic signal log has a different shape) */
+ fetch('/api/trades',{cache:'no-store'}).then(r=>r.json()).then(j=>{const b=$('#vx-rec');if(b)b.innerHTML=recordInner(j.trades||[])+'<p class="fine">These are trades YoungRyx reports taking, entered by hand. They are not VORTEX’s automatic signals and are not verified by a broker.</p>'}).catch(()=>{})}});
 function yxMount(){
  const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}}),{threshold:.12});$$('.yx-rv').forEach(e=>io.observe(e));
  const cv=$('#yx-cv');if(!cv)return;const g=cv.getContext('2d');
