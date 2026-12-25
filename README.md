@@ -38,3 +38,10 @@ Check the pill at the bottom-left of the page:
 - Always verify a price against your broker before trading. VORTEX never places orders.
 - Accounts, journal and alerts still live in the browser (demo). Don't expose this as a multi-user product until the database/auth backend (schema.prisma) is built.
 - Deploy: any Node host (Render, Railway, Fly.io). Start command: node server.js. Set the env vars above, plus `SATURN_PASS` (required: without it the server only listens on 127.0.0.1). The browser asks for a login once; any username, that password.
+
+## Member accounts (optional)
+1. Create a free project at supabase.com and run `accounts.sql` in its SQL Editor.
+2. On Render add `SUPABASE_URL` (project URL) and `SUPABASE_KEY` (secret / service_role key).
+3. Add `TELEGRAM_INVITE` and `DISCORD_INVITE`: shown only to active Pro members.
+
+Without the first two, the site keeps its browser-only demo accounts.
