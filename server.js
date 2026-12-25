@@ -13,6 +13,7 @@ const Engine = require('./engine.js');
 const PORT = +process.env.PORT || 3000;
 /* without SATURN_PASS the server only listens on this machine; with it, every route except /healthz needs the password */
 const PASS = process.env.SATURN_PASS || '';
+const accounts = require('./accounts');
 const HOST = PASS ? '0.0.0.0' : '127.0.0.1';
 const sha = x => require('crypto').createHash('sha256').update(x).digest();
 function authed(req) {
@@ -643,7 +644,7 @@ const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 's
 const INDEX = path.join(__dirname, 'public', 'index.html');
 /* ---- payments: admin-editable methods + "I've paid" claims. File store (set PAYMENT_FILE to a persistent disk on Render). ---- */
 const PAY_FILE = process.env.PAYMENT_FILE || path.join(__dirname, 'data', 'payment.json');
-let PAY = { methods: { aba: { on: false, title: 'ABA PayWay', name: '', account: '', note: '', qr: '' }, crypto: { on: false, title: 'Crypto', coin: 'USDT', network: 'TRC20', address: '', note: '', qr: '' }, qr: { on: false, title: 'Scan to pay', note: '', qr: '' } }, plans: { pro: 29, elite: 79 }, claims: [] };
+let PAY = { methods: { aba: { on: false, title: 'ABA PayWay', name: '', account: '', note: '', qr: '' }, crypto: { on: false, title: 'Crypto', coin: 'USDT', network: 'TRC20', address: '', note: '', qr: '' }, qr: { on: false, title: 'Scan to pay', note: '', qr: '' } }, plans: { pro: 29 }, claims: [] };
 try { const j = JSON.parse(fs.readFileSync(PAY_FILE, 'utf8')); PAY = Object.assign(PAY, j, { methods: Object.assign(PAY.methods, j.methods || {}) }); } catch (e) { /* first run */ }
 const savePay = () => { try { fs.mkdirSync(path.dirname(PAY_FILE), { recursive: true }); fs.writeFileSync(PAY_FILE, JSON.stringify(PAY)); } catch (e) { console.warn('could not save payment settings:', e.message); } };
 const ADM = new Map(); /* admin session tokens (memory only) */
@@ -660,8 +661,11 @@ http.createServer(async (req, res) => {
       /* public read-only site: pages + market data + signal history are open (SATURN_PUBLIC=0 locks everything); scan, alerts, Telegram and admin stay behind the password */
       const open = PASS && process.env.SATURN_PUBLIC !== '0' && req.method === 'GET' && (!u.pathname.startsWith('/api/') || ['/api/health', '/api/quotes', '/api/candles', '/api/signals', '/api/marks', '/api/payment', '/api/trades', '/api/levels'].includes(u.pathname));
       const payOpen = PASS && process.env.SATURN_PUBLIC !== '0' && (u.pathname === '/api/payment/claim' || u.pathname === '/api/payment' || u.pathname === '/api/payment/claims' || u.pathname === '/api/payment/claims/mark' || u.pathname === '/api/admin/login' || u.pathname === '/api/trades' || u.pathname === '/api/trades/delete' || u.pathname === '/api/levels' || u.pathname === '/api/levels/delete');
-      if (!open && !payOpen && !authed(req)) { if (!PASS) return send(res, 403, { error: 'open this on http://localhost, or set SATURN_PASS' }); res.setHeader('WWW-Authenticate', 'Basic realm="VORTEX"'); return send(res, 401, { error: 'password required' }); }
+      /* member accounts check their own signed token (accounts.js) */
+      const accOpen = PASS && process.env.SATURN_PUBLIC !== '0' && (u.pathname === '/api/community' || u.pathname.startsWith('/api/auth/') || u.pathname === '/api/members');
+      if (!open && !payOpen && !accOpen && !authed(req)) { if (!PASS) return send(res, 403, { error: 'open this on http://localhost, or set SATURN_PASS' }); res.setHeader('WWW-Authenticate', 'Basic realm="VORTEX"'); return send(res, 401, { error: 'password required' }); }
     }
+    if (await accounts.handle(req, res, u, { send, readBody, admOk })) return;
     if (req.method === 'POST' && u.pathname === '/api/admin/login') {
       const AU = process.env.ADMIN_USER, AP = process.env.ADMIN_PASS;
       if (!AU || !AP) return send(res, 503, { error: 'Admin login is not configured on the server (set ADMIN_USER and ADMIN_PASS).' });
@@ -703,7 +707,7 @@ http.createServer(async (req, res) => {
       o.aba = { on: !!(m.aba && m.aba.on), title: clip(m.aba && m.aba.title || 'ABA PayWay', 40), name: clip(m.aba && m.aba.name, 80), account: clip(m.aba && m.aba.account, 60), note: clip(m.aba && m.aba.note, 300), qr: cleanQr(m.aba && m.aba.qr) };
       o.crypto = { on: !!(m.crypto && m.crypto.on), title: clip(m.crypto && m.crypto.title || 'Crypto', 40), coin: clip(m.crypto && m.crypto.coin, 20), network: clip(m.crypto && m.crypto.network, 30), address: clip(m.crypto && m.crypto.address, 140), note: clip(m.crypto && m.crypto.note, 300), qr: cleanQr(m.crypto && m.crypto.qr) };
       o.qr = { on: !!(m.qr && m.qr.on), title: clip(m.qr && m.qr.title || 'Scan to pay', 40), note: clip(m.qr && m.qr.note, 300), qr: cleanQr(m.qr && m.qr.qr) };
-      if (b.plans) PAY.plans = { pro: Math.max(0, Math.min(9999, +b.plans.pro || 0)), elite: Math.max(0, Math.min(9999, +b.plans.elite || 0)) };
+      if (b.plans) PAY.plans = { pro: Math.max(0, Math.min(9999, +b.plans.pro || 0)) };
       savePay(); return send(res, 200, { ok: true });
     }
     if (u.pathname === '/api/payment/claim' && req.method === 'POST') {
