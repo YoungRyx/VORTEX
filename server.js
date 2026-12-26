@@ -479,7 +479,7 @@ async function gistFetch(method, body) {
 }
 function gistPush() {
   if (!gist.on) return; gistDirty = true; if (gistTimer || !gist.ready) return;
-  gistTimer = setTimeout(async () => { gistTimer = null; if (!gistDirty) return; gistDirty = false; try { await gistFetch('PATCH', { files: { 'marks.json': { content: JSON.stringify(marks.slice(0, 5000)) }, 'trades.json': { content: JSON.stringify(trades) }, 'levels.json': { content: JSON.stringify(levels) } } }); gist.last = Date.now(); gist.err = ''; } catch (e) { gist.err = scrub(e.message || String(e)); gistDirty = true; } }, 45000);
+  gistTimer = setTimeout(async () => { gistTimer = null; if (!gistDirty) return; gistDirty = false; try { await gistFetch('PATCH', { files: { 'marks.json': { content: JSON.stringify(marks.slice(0, 5000)) }, 'trades.json': { content: JSON.stringify(trades) }, 'levels.json': { content: JSON.stringify(levels) }, ...(PAY.saved ? { 'payment.json': { content: JSON.stringify({ methods: PAY.methods, plans: PAY.plans, saved: PAY.saved }) } } : {}) } }); gist.last = Date.now(); gist.err = ''; } catch (e) { gist.err = scrub(e.message || String(e)); gistDirty = true; } }, 45000);
 }
 async function gistRestore() {
   if (!gist.on) return;
@@ -488,6 +488,8 @@ async function gistRestore() {
     if (tf) { const all = JSON.parse(tf.truncated ? await (await fetch(tf.raw_url)).text() : tf.content); if (Array.isArray(all)) { const ids = new Set(trades.map(x => x.id)); trades.push(...all.filter(x => x && x.id && !ids.has(x.id))); } }
     const lf = files['levels.json'];
     if (lf) { const all = JSON.parse(lf.truncated ? await (await fetch(lf.raw_url)).text() : lf.content); if (Array.isArray(all)) { const ids = new Set(levels.map(x => x.id)); levels.push(...all.filter(x => x && x.id && !ids.has(x.id))); } }
+    const pf = files['payment.json']; /* payment settings only, never the claims (they hold customer emails) */
+    if (pf) { const p = JSON.parse(pf.truncated ? await (await fetch(pf.raw_url)).text() : pf.content); if (p && p.methods && p.saved > (PAY.saved || 0)) { PAY.methods = Object.assign(PAY.methods, p.methods); PAY.plans = p.plans || PAY.plans; PAY.saved = p.saved; savePay(); } }
     gist.ready = true; saveTrades(); saveLevels();
     if (!f) return;
     const txt = f.truncated ? await (await fetch(f.raw_url)).text() : f.content, arr = JSON.parse(txt); if (!Array.isArray(arr)) return;
@@ -708,7 +710,7 @@ http.createServer(async (req, res) => {
       o.crypto = { on: !!(m.crypto && m.crypto.on), title: clip(m.crypto && m.crypto.title || 'Crypto', 40), coin: clip(m.crypto && m.crypto.coin, 20), network: clip(m.crypto && m.crypto.network, 30), address: clip(m.crypto && m.crypto.address, 140), note: clip(m.crypto && m.crypto.note, 300), qr: cleanQr(m.crypto && m.crypto.qr) };
       o.qr = { on: !!(m.qr && m.qr.on), title: clip(m.qr && m.qr.title || 'Scan to pay', 40), note: clip(m.qr && m.qr.note, 300), qr: cleanQr(m.qr && m.qr.qr) };
       if (b.plans) PAY.plans = { pro: Math.max(0, Math.min(9999, +b.plans.pro || 0)) };
-      savePay(); return send(res, 200, { ok: true });
+      PAY.saved = Date.now(); savePay(); gistPush(); return send(res, 200, { ok: true });
     }
     if (u.pathname === '/api/payment/claim' && req.method === 'POST') {
       if (limited(ip)) return send(res, 429, { error: 'rate limit' });
